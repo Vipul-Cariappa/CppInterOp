@@ -184,17 +184,15 @@ static bool SkipShutDown = false;
 /// Constructed as a function-local static AFTER sInterpreters, so its dtor
 /// fires FIRST (reverse-of-construction); llvm_shutdown then drains the
 /// ManagedStatic registry, including sInterpreters, deterministically.
-/// The llvm_shutdown call itself is gated on LLVM 23+, where
-/// Platform::lookupResolvedInitSymbols (llvm/llvm-project#196874) makes
-/// ~Interpreter's JIT deinit skip lazy materialization. On older LLVM
-/// the same chain SEGFAULTs in cleanUp against destroyed function-local
-/// statics, so the dtor is a no-op and sInterpreters leaks instead.
+/// The llvm_shutdown call itself is gated on compat::
+/// kHasResolvedInitSymbolLookup: without that upstream fix, ~Interpreter's
+/// JIT deinit SEGFAULTs in cleanUp against destroyed function-local statics,
+/// so the dtor is a no-op and sInterpreters leaks instead.
 struct InterpreterShutdown {
   ~InterpreterShutdown() {
-    if (!SkipShutDown) {
-#if LLVM_VERSION_MAJOR > 22
-      llvm::llvm_shutdown();
-#endif
+    if constexpr (compat::kHasResolvedInitSymbolLookup) {
+      if (!SkipShutDown)
+        llvm::llvm_shutdown();
     }
   }
 };
@@ -933,7 +931,7 @@ static std::string GetCompleteNameImpl(ConstDeclRef DRef, bool qualified) {
       Policy.Suppress_Elab = true;
     } else {
       Policy.SuppressScope = true;
-      Policy.AnonymousTagLocations = false;
+      compat::SuppressAnonymousTagLocations(Policy);
       Policy.SuppressTemplateArgsInCXXConstructors = false;
       Policy.SuppressDefaultTemplateArgs = false;
       Policy.AlwaysIncludeTypeForTemplateArgument = true;
@@ -4576,12 +4574,12 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << ":"
                      << "Cannot make wrapper for a deleted function!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "function!";
-        return 0;
+        // } else if (Definition->isLateTemplateParsed()) {
+        //   llvm::errs() << "TClingCallFunc::make_wrapper"
+        //                << ":"
+        //                << "Cannot make wrapper for a late template parsed "
+        //                   "function!";
+        //   return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -5195,6 +5193,7 @@ InterpRef CreateInterpreter(const std::vector<const char*>& Args /*={}*/,
     ArgvStorage.push_back(ResourceDir);
   }
   ArgvStorage.push_back("-std=c++14");
+  ArgvStorage.push_back("-fparse-functions-ondemand");
 #ifdef _WIN32
   // FIXME : Workaround Sema::PushDeclContext assert on windows
   ArgvStorage.push_back("-fno-delayed-template-parsing");

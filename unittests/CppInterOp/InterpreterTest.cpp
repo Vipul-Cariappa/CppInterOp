@@ -340,17 +340,16 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_StaticDtorsRunOnDelete) {
 // ShutdownDoesNotMaterializeAgainstDestroyedGlobals at the CppInterOp
 // wrapper level: two interpreters each register a static with a
 // non-trivial dtor, then std::exit drives the C++ static-dtor phase.
-// On LLVM 23+ our InterpreterShutdown calls llvm_shutdown which fires
-// ~InterpreterInfo -> ~Interpreter -> JIT deinit; the deinit lookup
-// skips lazy materialization (Platform::lookupResolvedInitSymbols,
-// llvm/llvm-project#196874) and the process exits cleanly.
+// Where Platform::lookupResolvedInitSymbols exists (llvm/llvm-project#196874)
+// our InterpreterShutdown calls llvm_shutdown which fires ~InterpreterInfo ->
+// ~Interpreter -> JIT deinit; that deinit lookup skips lazy materialization
+// and the process exits cleanly.
 //
-// Skipped on older LLVM: InterpreterShutdown's llvm_shutdown call is
-// gated out (we leak instead of risking the JIT cleanUp crash), and
-// driving the chain manually from the test deadlocks rather than
-// crashing cleanly through the compat layer. The crash contract is
-// pinned upstream by clang's
-// ShutdownDoesNotMaterializeAgainstDestroyedGlobals test.
+// Skipped where the lookup is missing: InterpreterShutdown's llvm_shutdown
+// call is gated out (we leak instead of risking the JIT cleanUp crash), and
+// driving the chain manually from the test deadlocks rather than crashing
+// cleanly through the compat layer. The crash contract is pinned upstream by
+// clang's ShutdownDoesNotMaterializeAgainstDestroyedGlobals test.
 TYPED_TEST(CPPINTEROP_TEST_MODE,
            Interpreter_ShutdownDoesNotMaterializeAgainstDestroyedGlobals) {
 #ifdef EMSCRIPTEN
@@ -358,21 +357,21 @@ TYPED_TEST(CPPINTEROP_TEST_MODE,
 #endif
   if (TypeParam::isOutOfProcess)
     GTEST_SKIP() << "Test fails for OOP JIT builds";
-#if LLVM_VERSION_MAJOR <= 22
-  GTEST_SKIP() << "Requires LLVM 23+ (lookupResolvedInitSymbols)";
-#else
-  EXPECT_EXIT(
-      {
-        auto I1 = TestFixture::CreateInterpreter();
-        auto I2 = TestFixture::CreateInterpreter();
-        Cpp::ActivateInterpreter(I1);
-        Cpp::Process("struct S1 { S1() {} ~S1() {} }; static S1 s1;");
-        Cpp::ActivateInterpreter(I2);
-        Cpp::Process("struct S2 { S2() {} ~S2() {} }; static S2 s2;");
-        std::exit(0);
-      },
-      ::testing::ExitedWithCode(0), "");
-#endif
+  if constexpr (!compat::kHasResolvedInitSymbolLookup) {
+    GTEST_SKIP() << "Requires Platform::lookupResolvedInitSymbols";
+  } else {
+    EXPECT_EXIT(
+        {
+          auto I1 = TestFixture::CreateInterpreter();
+          auto I2 = TestFixture::CreateInterpreter();
+          Cpp::ActivateInterpreter(I1);
+          Cpp::Process("struct S1 { S1() {} ~S1() {} }; static S1 s1;");
+          Cpp::ActivateInterpreter(I2);
+          Cpp::Process("struct S2 { S2() {} ~S2() {} }; static S2 s2;");
+          std::exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+  }
 }
 
 TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_ActivateInterpreter) {
