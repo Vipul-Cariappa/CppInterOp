@@ -411,6 +411,33 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_ActivateInterpreter) {
   EXPECT_EQ(Cpp::Evaluate("__cplusplus").unbox<long>(), 201703L);
 }
 
+TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_DeclareTargetInterpreter) {
+#ifdef EMSCRIPTEN_STATIC_LIBRARY
+  GTEST_SKIP() << "Test fails for Emscipten static library build";
+#endif
+  if (TypeParam::isOutOfProcess)
+    GTEST_SKIP() << "Test fails for OOP JIT builds";
+  auto I1 = TestFixture::CreateInterpreter();
+  auto I2 = TestFixture::CreateInterpreter();
+  ASSERT_TRUE(I1 && I2);
+  ASSERT_EQ(Cpp::GetInterpreter(), I2);
+
+  // Declare into the interpreter that is not active, without activating it.
+  EXPECT_EQ(Cpp::Declare("int declared_in_I1 = 1;", /*silent=*/false, I1), 0);
+  EXPECT_EQ(Cpp::GetInterpreter(), I2);
+  // A null InterpRef still means the active interpreter.
+  EXPECT_EQ(Cpp::Declare("int declared_in_I2 = 2;", /*silent=*/false), 0);
+  // A failing silent declaration reports the failure for the target too.
+  EXPECT_NE(Cpp::Declare("int declared_in_I1 = ;", /*silent=*/true, I1), 0);
+
+  EXPECT_FALSE(Cpp::GetNamed("declared_in_I1"));
+  EXPECT_TRUE(Cpp::GetNamed("declared_in_I2"));
+
+  ASSERT_TRUE(Cpp::ActivateInterpreter(I1));
+  EXPECT_TRUE(Cpp::GetNamed("declared_in_I1"));
+  EXPECT_FALSE(Cpp::GetNamed("declared_in_I2"));
+}
+
 TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_Process) {
 #ifdef EMSCRIPTEN_STATIC_LIBRARY
   GTEST_SKIP() << "Test fails for Emscipten static library build";

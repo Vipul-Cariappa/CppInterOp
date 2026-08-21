@@ -16,7 +16,7 @@ using namespace TestUtils;
 
 TYPED_TEST(CppInterOpTest, CAPI_DeclareAndProcess) {
   TestFixture::CreateInterpreter();
-  EXPECT_EQ(0, cppinterop_Declare("int capi_var = 42;", false));
+  EXPECT_EQ(0, cppinterop_Declare("int capi_var = 42;", false, nullptr));
   EXPECT_EQ(0, cppinterop_Process("capi_var++;"));
 }
 
@@ -33,7 +33,7 @@ TYPED_TEST(CppInterOpTest, CAPI_GetBaseClassOffsetWithAddress) {
   };
 
   CODE;
-  ASSERT_EQ(cppinterop_Declare(Stringify(CODE), false), 0);
+  ASSERT_EQ(cppinterop_Declare(Stringify(CODE), false, nullptr), 0);
 #undef Stringifyx
 #undef Stringify
 #undef CODE
