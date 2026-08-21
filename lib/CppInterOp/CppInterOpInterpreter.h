@@ -256,6 +256,8 @@ private:
   }
 
   std::unique_ptr<clang::Interpreter> inner;
+  // Borrowed; owned by `inner`. Null unless this is a CUDA interpreter.
+  clang::CompilerInstance* DeviceCI = nullptr;
   std::unique_ptr<IOContext> io_context;
   mutable std::unique_ptr<DynamicLibraryManager> sDLM;
   mutable std::once_flag sDLMInit;
@@ -263,8 +265,10 @@ private:
 
 public:
   Interpreter(std::unique_ptr<clang::Interpreter> CI,
-              std::unique_ptr<IOContext> ctx = nullptr, bool oop = false)
-      : inner(std::move(CI)), io_context(std::move(ctx)), outOfProcess(oop) {}
+              std::unique_ptr<IOContext> ctx = nullptr, bool oop = false,
+              clang::CompilerInstance* DCI = nullptr)
+      : inner(std::move(CI)), DeviceCI(DCI), io_context(std::move(ctx)),
+        outOfProcess(oop) {}
 
 public:
   static std::unique_ptr<Interpreter>
@@ -299,8 +303,9 @@ public:
 
     // Currently, we can't pass IOContext in `createClangInterpreter`, that's
     // why fd's are passed. This should be refactored later.
-    auto CI =
-        compat::createClangInterpreter(vargs, stdin_fd, stdout_fd, stderr_fd);
+    clang::CompilerInstance* DeviceCI = nullptr;
+    auto CI = compat::createClangInterpreter(vargs, stdin_fd, stdout_fd,
+                                             stderr_fd, &DeviceCI);
     if (!CI) {
       llvm::errs() << "Interpreter creation failed\n";
       return nullptr;
@@ -314,7 +319,7 @@ public:
 #endif
 
     return std::make_unique<Interpreter>(std::move(CI), std::move(io_ctx),
-                                         outOfProcess);
+                                         outOfProcess, DeviceCI);
   }
 
   ~Interpreter() {}
@@ -532,13 +537,9 @@ public:
         const_cast<const Interpreter*>(this)->getDynamicLibraryManager());
   }
 
-  ///\brief Adds multiple include paths separated by a delimiter.
-  ///
-  ///\param[in] PathsStr - Path(s)
-  ///\param[in] Delim - Delimiter to separate paths or NULL if a single path
-  ///
-  void AddIncludePaths(llvm::StringRef PathsStr, const char* Delim = ":") {
-    const clang::CompilerInstance* CI = getCompilerInstance();
+private:
+  static void AddIncludePathsTo(const clang::CompilerInstance* CI,
+                                llvm::StringRef PathsStr, const char* Delim) {
     clang::HeaderSearchOptions& HOpts =
         const_cast<clang::HeaderSearchOptions&>(CI->getHeaderSearchOpts());
 
@@ -560,6 +561,28 @@ public:
             clang::DirectoryLookup(*DE, clang::SrcMgr::C_User, isFramework),
             E.Group == clang::frontend::Angled);
     }
+  }
+
+public:
+  ///\brief The device-side compiler instance of a CUDA interpreter, or nullptr
+  /// when this interpreter has no offloading pass.
+  clang::CompilerInstance* getDeviceCompilerInstance() const {
+    return DeviceCI;
+  }
+
+  ///\brief Adds multiple include paths separated by a delimiter.
+  ///
+  ///\param[in] PathsStr - Path(s)
+  ///\param[in] Delim - Delimiter to separate paths or NULL if a single path
+  ///
+  void AddIncludePaths(llvm::StringRef PathsStr, const char* Delim = ":") {
+    AddIncludePathsTo(getCompilerInstance(), PathsStr, Delim);
+    // A CUDA interpreter parses every input with the device compiler first,
+    // and that is a separate CompilerInstance with its own header search. A
+    // path added only to the host would make the device pass fail to find the
+    // header and reject the whole input.
+    if (DeviceCI)
+      AddIncludePathsTo(DeviceCI, PathsStr, Delim);
   }
 
   ///\brief Adds a single include path (-I).

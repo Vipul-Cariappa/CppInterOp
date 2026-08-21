@@ -439,9 +439,16 @@ inline bool configureBundledOOPRuntime(clang::IncrementalExecutorBuilder& B) {
 }
 #endif // LLVM_VERSION_MAJOR > 21
 
+/// \param[out] DeviceCIOut - when non-null and the interpreter is built for
+///        CUDA, receives a borrowed pointer to the device-side
+///        CompilerInstance. clang::Interpreter keeps its own DeviceCI member
+///        private, but we build it here, and moving the owning unique_ptr into
+///        the interpreter does not move the object -- so the pointer stays
+///        valid for the interpreter's lifetime.
 inline std::unique_ptr<clang::Interpreter>
 createClangInterpreter(std::vector<const char*>& args, int stdin_fd = -1,
-                       int stdout_fd = -1, int stderr_fd = -1) {
+                       int stdout_fd = -1, int stderr_fd = -1,
+                       clang::CompilerInstance** DeviceCIOut = nullptr) {
   bool CudaEnabled = false;
   std::string OffloadArch;
   std::string CudaPath;
@@ -520,8 +527,11 @@ createClangInterpreter(std::vector<const char*>& args, int stdin_fd = -1,
     return nullptr;
   }
   (*ciOrErr)->LoadRequestedPlugins();
-  if (CudaEnabled)
+  if (CudaEnabled) {
     DeviceCI->LoadRequestedPlugins();
+    if (DeviceCIOut)
+      *DeviceCIOut = DeviceCI.get();
+  }
 
 #if LLVM_VERSION_MAJOR > 21 && !defined(_WIN32)
   if (outOfProcess) {
