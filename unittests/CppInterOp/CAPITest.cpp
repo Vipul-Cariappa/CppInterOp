@@ -14,7 +14,7 @@ using namespace TestUtils;
 
 TYPED_TEST(CppInterOpTest, CAPI_DeclareAndProcess) {
   TestFixture::CreateInterpreter();
-  EXPECT_EQ(0, cppinterop_Declare("int capi_var = 42;", false));
+  EXPECT_EQ(0, cppinterop_Declare("int capi_var = 42;", false, nullptr));
   EXPECT_EQ(0, cppinterop_Process("capi_var++;"));
 }
 
