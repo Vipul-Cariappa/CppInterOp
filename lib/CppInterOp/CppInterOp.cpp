@@ -6000,6 +6000,14 @@ static int Declare(compat::Interpreter& I, const char* code, bool silent) {
   clang::DiagnosticErrorTrap Trap(Diag);
   if (silent) {
     clangSilent diagSuppr(Diag);
+    // A CUDA interpreter parses each input with the device compiler first, and
+    // that instance has its own DiagnosticsEngine. Silencing only the host's
+    // still lets the device pass print, and its errors then propagate out of
+    // Parse as an llvm::Error that ::process logs unconditionally -- so a
+    // silent probe stays noisy unless both are suppressed.
+    std::optional<clangSilent> deviceDiagSuppr;
+    if (clang::CompilerInstance* DeviceCI = I.getDeviceCompilerInstance())
+      deviceDiagSuppr.emplace(DeviceCI->getDiagnostics());
     auto result = I.declare(code);
     if (Trap.hasErrorOccurred())
       return 1;
