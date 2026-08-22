@@ -1315,11 +1315,22 @@ void DynamicLibraryManager::initializeDyld(
   if (m_Dyld)
     delete m_Dyld;
 
+#ifdef __EMSCRIPTEN__
+  // A browser has no executable object file to inspect and no native dynamic
+  // loader to enumerate: createObjectFile fails on whatever GetExecutablePath
+  // returns, and cantFail turns that into an abort. The abort surfaces from
+  // whichever API first reaches the manager -- AddSearchPath, in practice --
+  // as a wasm trap with nothing to connect it back to here. Symbol resolution
+  // under emscripten goes through its own dlopen/dlsym anyway, so name the
+  // format directly and skip the inspection.
+  m_Dyld = new Dyld(*this, shouldPermanentlyIgnore, "WASM");
+#else
   std::string exeP = GetExecutablePath();
   auto ObjF = cantFail(llvm::object::ObjectFile::createObjectFile(exeP));
 
   m_Dyld = new Dyld(*this, shouldPermanentlyIgnore,
                     ObjF.getBinary()->getFileFormatName());
+#endif
 }
 
 std::string DynamicLibraryManager::searchLibrariesForSymbol(
