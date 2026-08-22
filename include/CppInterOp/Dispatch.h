@@ -61,6 +61,33 @@ inline void* dlGetProcAddress(const char* name,
   }
 
   std::call_once(*init, [customLibPath]() {
+    // A CppInterOp already in the process wins over any path. An embedding host
+    // that links or loads the library itself owns the interpreter, and a client
+    // that goes and opens its own copy gets a second library with a second,
+    // empty interpreter instead of the host's -- the symptom being that nothing
+    // the host declared is visible. Which file the host used, and whether it
+    // linked rather than dlopen'd, does not have to be known here: what matters
+    // is that the lookup goes through the copy that is already loaded.
+#ifdef _WIN32
+    if (HMODULE self = GetModuleHandleA(nullptr)) {
+      if (auto* proc = reinterpret_cast<void* (*)(const char*)>(
+              GetProcAddress(self, "CppGetProcAddress"))) {
+        getProc = proc;
+        return;
+      }
+    }
+#else
+    if (void* self = dlopen(nullptr, RTLD_LOCAL | RTLD_NOW)) {
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      if (auto* proc = reinterpret_cast<void* (*)(const char*)>(
+              dlsym(self, "CppGetProcAddress"))) {
+        getProc = proc;
+        return;
+      }
+      dlclose(self);
+    }
+#endif
+
     const char* path =
         customLibPath ? customLibPath : std::getenv("CPPINTEROP_LIBRARY_PATH");
     if (!path)
