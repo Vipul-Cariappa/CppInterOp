@@ -5588,16 +5588,25 @@ void GetIncludePaths(std::vector<std::string>& IncludePaths, bool withSystem,
 namespace {
 class clangSilent {
 public:
-  clangSilent(clang::DiagnosticsEngine& diag) : fDiagEngine(diag) {
-    fOldDiagValue = fDiagEngine.getSuppressAllDiagnostics();
-    fDiagEngine.setSuppressAllDiagnostics(true);
+  clangSilent(clang::DiagnosticsEngine& diag)
+      : fDiagEngine(diag), fOldClient(diag.getClient()),
+        fOldOwnedClient(diag.takeClient()) {
+    fDiagEngine.setClient(&fIgnoringClient, /*ShouldOwnClient=*/false);
   }
 
-  ~clangSilent() { fDiagEngine.setSuppressAllDiagnostics(fOldDiagValue); }
+  ~clangSilent() {
+    if (fOldOwnedClient)
+      fDiagEngine.setClient(fOldOwnedClient.release(),
+                            /*ShouldOwnClient=*/true);
+    else
+      fDiagEngine.setClient(fOldClient, /*ShouldOwnClient=*/false);
+  }
 
 protected:
   clang::DiagnosticsEngine& fDiagEngine;
-  bool fOldDiagValue;
+  clang::DiagnosticConsumer* fOldClient;
+  std::unique_ptr<clang::DiagnosticConsumer> fOldOwnedClient;
+  clang::IgnoringDiagConsumer fIgnoringClient;
 };
 } // namespace
 
