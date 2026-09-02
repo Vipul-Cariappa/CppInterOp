@@ -5586,15 +5586,42 @@ void GetIncludePaths(std::vector<std::string>& IncludePaths, bool withSystem,
 }
 
 namespace {
+// Keeps one declare quiet. Two mechanisms, because neither is safe on every
+// clang CppInterOp is built against:
+//
+//  - Swapping the engine's client for a discarding one prints nothing but
+//    leaves the error accounting intact. That is what we want: CodeGen
+//    (ModuleBuilder's HandleTopLevelDecl) and IncrementalParser both gate on
+//    ErrorOccurred, so an ill-formed input never reaches IRGen, which would
+//    otherwise crash on the placeholder types Sema leaves in recovery ASTs
+//    (e.g. a '<dependent type>' RecoveryExpr from `*p = new Unknown{};`).
+//  - SuppressAllDiagnostics returns from DiagnosticsEngine::ProcessDiag
+//    before ErrorOccurred/UnrecoverableErrorOccurred are set, hiding the
+//    failure from clang itself. That hands the broken AST to IRGen, but it
+//    also keeps IncrementalParser from calling CleanUpPTU -- the only way a
+//    failed input that re-opens a namespace leaves the namespace reachable
+//    on a clang that still has llvm/llvm-project#201844.
+//
+// HasSurvivableFailedPTU decides which one to ask for.
 class clangSilent {
 public:
-  clangSilent(clang::DiagnosticsEngine& diag)
-      : fDiagEngine(diag), fOldClient(diag.getClient()),
-        fOldOwnedClient(diag.takeClient()) {
+  clangSilent(clang::DiagnosticsEngine& diag, bool KeepErrorFlag)
+      : fDiagEngine(diag), fKeepErrorFlag(KeepErrorFlag) {
+    if (!fKeepErrorFlag) {
+      fOldSuppressAll = fDiagEngine.getSuppressAllDiagnostics();
+      fDiagEngine.setSuppressAllDiagnostics(true);
+      return;
+    }
+    fOldClient = fDiagEngine.getClient();
+    fOldOwnedClient = fDiagEngine.takeClient();
     fDiagEngine.setClient(&fIgnoringClient, /*ShouldOwnClient=*/false);
   }
 
   ~clangSilent() {
+    if (!fKeepErrorFlag) {
+      fDiagEngine.setSuppressAllDiagnostics(fOldSuppressAll);
+      return;
+    }
     if (fOldOwnedClient)
       fDiagEngine.setClient(fOldOwnedClient.release(),
                             /*ShouldOwnClient=*/true);
@@ -5604,25 +5631,77 @@ public:
 
 protected:
   clang::DiagnosticsEngine& fDiagEngine;
-  clang::DiagnosticConsumer* fOldClient;
+  bool fKeepErrorFlag;
+  bool fOldSuppressAll = false;
+  clang::DiagnosticConsumer* fOldClient = nullptr;
   std::unique_ptr<clang::DiagnosticConsumer> fOldOwnedClient;
   clang::IgnoringDiagConsumer fIgnoringClient;
 };
+
+#ifndef CPPINTEROP_USE_CLING
+// Fail an input that re-opens a namespace and report whether the namespace is
+// still reachable afterwards. Parse rather than declare: a failed declare logs
+// to llvm::errs(), and this runs behind the caller's back.
+bool ProbeFailedPTUSurvival(compat::Interpreter& I) {
+  const char* const Name = "__cppinterop_ptu_probe";
+  if (I.declare("namespace __cppinterop_ptu_probe { int v; }"))
+    return false;
+
+  clang::Sema& S = I.getSema();
+  {
+    clangSilent quiet(S.getDiagnostics(), /*KeepErrorFlag=*/true);
+    auto PTU = I.Parse("namespace __cppinterop_ptu_probe { int e = "
+                       "__cppinterop_ptu_probe_undeclared; }");
+    if (PTU)
+      return true; // Nothing was discarded, so nothing could be lost.
+    llvm::consumeError(PTU.takeError());
+  }
+
+  clang::ASTContext& C = S.getASTContext();
+  clang::DeclarationName DN(&C.Idents.get(Name));
+  return !C.getTranslationUnitDecl()->lookup(DN).empty();
+}
+#endif // CPPINTEROP_USE_CLING
+
+// Whether this interpreter's clang keeps a re-opened namespace reachable
+// after discarding a failed input. Unpatched clang-repl erases the whole
+// lookup entry, taking every earlier declaration of that namespace out of
+// reach (llvm/llvm-project#201844) -- worse than what an unset error flag
+// costs. Probed once per interpreter rather than keyed off a version, so the
+// answer flips on its own once the fix lands underneath.
+bool HasSurvivableFailedPTU(compat::Interpreter& I, InterpreterInfo& II) {
+#ifdef CPPINTEROP_USE_CLING
+  // Cling rolls a failed transaction back itself; CleanUpPTU is not in play.
+  (void)I;
+  (void)II;
+  return true;
+#else
+  using Tristate = InterpreterInfo::Tristate;
+  if (II.FailedPTUSurvival == Tristate::Unknown)
+    II.FailedPTUSurvival =
+        ProbeFailedPTUSurvival(I) ? Tristate::Yes : Tristate::No;
+  return II.FailedPTUSurvival == Tristate::Yes;
+#endif
+}
 } // namespace
 
-static int Declare(compat::Interpreter& I, const char* code, bool silent) {
+static int Declare(compat::Interpreter& I, InterpreterInfo& II,
+                   const char* code, bool silent) {
   // Trap diagnostics on both paths: I.declare's rc is 0 even when
   // Parse recovered from emitted errors, so callers need the trap to
   // distinguish "parsed cleanly" from "parsed with errors".
   clang::DiagnosticsEngine& Diag = I.getSema().getDiagnostics();
-  clang::DiagnosticErrorTrap Trap(Diag);
   if (silent) {
-    clangSilent diagSuppr(Diag);
+    // Probe before the trap: it declares and fails inputs of its own.
+    bool KeepErrorFlag = HasSurvivableFailedPTU(I, II);
+    clang::DiagnosticErrorTrap Trap(Diag);
+    clangSilent diagSuppr(Diag, KeepErrorFlag);
     auto result = I.declare(code);
     if (Trap.hasErrorOccurred())
       return 1;
     return result;
   }
+  clang::DiagnosticErrorTrap Trap(Diag);
   auto result = I.declare(code);
   if (Trap.hasErrorOccurred())
     return 1;
@@ -5631,7 +5710,8 @@ static int Declare(compat::Interpreter& I, const char* code, bool silent) {
 
 int Declare(const char* code, bool silent) {
   INTEROP_TRACE(code, silent);
-  return INTEROP_RETURN(Declare(getInterp(), code, silent));
+  InterpreterInfo& II = getInterpInfo();
+  return INTEROP_RETURN(Declare(*II.Interpreter, II, code, silent));
 }
 
 int Process(const char* code) {
