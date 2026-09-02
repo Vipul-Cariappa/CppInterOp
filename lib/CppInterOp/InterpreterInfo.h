@@ -50,6 +50,11 @@ struct InterpreterInfo {
   // per-interpreter so a fresh interpreter's AST does not depend on
   // sibling interpreters' query history.
   unsigned OdrUseCounter = 0;
+  // Cached answer of HasSurvivableFailedPTU (CppInterOp.cpp): does this
+  // interpreter's clang keep a re-opened namespace reachable after it
+  // discards a failed input? Probed on first use.
+  enum class Tristate : char { Unknown, No, Yes };
+  Tristate FailedPTUSurvival = Tristate::Unknown;
 
   InterpreterInfo(compat::Interpreter* I, bool Owned,
                   std::vector<std::string> ArgvStrs = {})
@@ -58,7 +63,8 @@ struct InterpreterInfo {
   InterpreterInfo(InterpreterInfo&& Other) noexcept
       : Interpreter(Other.Interpreter), isOwned(Other.isOwned),
         ArgvStorage(std::move(Other.ArgvStorage)),
-        OdrUseCounter(Other.OdrUseCounter) {
+        OdrUseCounter(Other.OdrUseCounter),
+        FailedPTUSurvival(Other.FailedPTUSurvival) {
     Other.Interpreter = nullptr;
     Other.isOwned = false;
   }
@@ -70,6 +76,7 @@ struct InterpreterInfo {
       isOwned = Other.isOwned;
       ArgvStorage = std::move(Other.ArgvStorage);
       OdrUseCounter = Other.OdrUseCounter;
+      FailedPTUSurvival = Other.FailedPTUSurvival;
       Other.Interpreter = nullptr;
       Other.isOwned = false;
     }

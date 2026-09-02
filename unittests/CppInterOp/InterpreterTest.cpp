@@ -438,6 +438,37 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_DeclareSilent) {
   EXPECT_EQ(0, Cpp::Declare("int y = 123;", /*silent=*/false));
 }
 
+// A silent declare that fails *inside* a namespace must not take the
+// namespace with it. cppjit leans on this: it synthesizes constructors by
+// declaring candidates into __cppjit_internal, letting the ill-formed ones
+// fail silently, and then looking the namespace up again for the one that
+// stuck. clang-repl without llvm/llvm-project#201844 erases the whole lookup
+// entry when it discards the failed PTU, because re-opening a namespace
+// replaces its predecessor in the enclosing lookup list -- so every earlier
+// declaration of the namespace goes out of reach and the next re-opening
+// silently starts a fresh one.
+TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_SilentFailureKeepsNamespace) {
+  TestFixture::CreateInterpreter();
+
+  EXPECT_EQ(0, Cpp::Declare("namespace NsKeep { int f1() { return 1; } }"));
+  Cpp::DeclRef NS = Cpp::GetScope("NsKeep");
+  ASSERT_TRUE(NS);
+  EXPECT_EQ(1U, Cpp::GetFunctionsUsingName(NS, "f1").size());
+
+  EXPECT_NE(0, Cpp::Declare("namespace NsKeep { void p() { no_such_thing; } }",
+                            /*silent=*/true));
+
+  // Same namespace, not a fresh one that merely shares the name.
+  EXPECT_EQ(NS.data, Cpp::GetScope("NsKeep").data);
+
+  // And it is still open for business: a later re-opening has to land in it
+  // rather than start a replacement.
+  EXPECT_EQ(0, Cpp::Declare("namespace NsKeep { int f2() { return 2; } }"));
+  EXPECT_EQ(NS.data, Cpp::GetScope("NsKeep").data);
+  EXPECT_EQ(1U, Cpp::GetFunctionsUsingName(NS, "f1").size());
+  EXPECT_EQ(1U, Cpp::GetFunctionsUsingName(NS, "f2").size());
+}
+
 TYPED_TEST(CPPINTEROP_TEST_MODE, Interpreter_DeclareReportsParseErrors) {
 #ifdef _WIN32
   // The non-silent parse-error case emits an `error: expected expression`
