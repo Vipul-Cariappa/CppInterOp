@@ -3834,6 +3834,20 @@ static unsigned long long gWrapperSerial = 0LL;
 
 enum EReferenceType { kNotReference, kLValueReference, kRValueReference };
 
+// A wrapper that passes or returns a class by value has to know the class's
+// special members, and a class template specialization is only instantiated
+// once something that needs it complete is parsed -- which generating a
+// wrapper is, but not in a way Sema sees. Returns null for a class that has
+// no definition and cannot be given one.
+CXXRecordDecl* GetCompleteRecordDecl(QualType QT) {
+  auto* RD = QT->getAsCXXRecordDecl();
+  if (!RD)
+    return nullptr;
+  if (!RD->hasDefinition())
+    getSema().isCompleteType(RD->getLocation(), QT);
+  return RD->hasDefinition() ? RD : nullptr;
+}
+
 // Start of JitCall Helper Functions
 
 #define DEBUG_TYPE "jitcall"
@@ -3921,7 +3935,7 @@ void collect_type_info(const FunctionDecl* FD, QualType& QT,
       get_type_as_string(QT, type_name, C, Policy);
       return;
     }
-    if (auto* CXXRD = QT->getAsCXXRecordDecl()) {
+    if (auto* CXXRD = GetCompleteRecordDecl(QT)) {
       if (CXXRD->isLambda()) {
         std::string fn_name;
         llvm::raw_string_ostream stream(fn_name);
@@ -4218,7 +4232,7 @@ void make_narg_call(const FunctionDecl* FD, const std::string& return_type,
       }
     }
 
-    CXXRecordDecl* rtdecl = QT->getAsCXXRecordDecl();
+    CXXRecordDecl* rtdecl = GetCompleteRecordDecl(QT);
     if (refType != kNotReference) {
       callbuf << "(" << type_name.c_str()
               << (refType == kLValueReference ? "&" : "&&") << ")*("
