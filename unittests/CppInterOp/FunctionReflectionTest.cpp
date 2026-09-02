@@ -1846,9 +1846,12 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_GetFunctionSignature) {
     class ABC {};
     )";
 
+  // C's implicit special members are only declared once a body that needs
+  // them is parsed, which on-demand parsing never does for f2 and f3. Skip the
+  // implicitly generated declarations so the positions below hold either way.
   GetAllTopLevelDecls(code, Decls, true);
-  GetAllSubDecls(Decls[0], Decls);
-  GetAllSubDecls(Decls[1], Decls);
+  GetAllSubDecls(Decls[0], Decls, true);
+  GetAllSubDecls(Decls[1], Decls, true);
 
   EXPECT_EQ(Cpp::GetFunctionSignature(Decls[2]), "void ft(T a)");
   EXPECT_EQ(Cpp::GetFunctionSignature(Decls[3]), "void f1()");
@@ -1859,10 +1862,10 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_GetFunctionSignature) {
   EXPECT_EQ(Cpp::GetFunctionSignature(Decls[6]),
             "void f4(int i = 0, double d = 0., long l = 0, char ch = 'a')");
   EXPECT_EQ(Cpp::GetFunctionSignature(Decls[7]), "<unknown>");
-  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[9]),
+  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[8]),
             "void C::f(int i, double d, long l = 0, char ch = 'a')");
-  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[10]), "void C::ft(T a)");
-  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[15]),
+  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[9]), "void C::ft(T a)");
+  EXPECT_EQ(Cpp::GetFunctionSignature(Decls[10]),
             "void N::f(int i, double d, long l = 0, char ch = 'a')");
   EXPECT_EQ(Cpp::GetFunctionSignature(nullptr), "<unknown>");
 }
