@@ -368,6 +368,11 @@ static clang::Sema& getSema() { return getInterp().getCI()->getSema(); }
 static clang::ASTContext& getASTContext() { return getSema().getASTContext(); }
 
 static void ForceCodeGen(Decl* D, compat::Interpreter& I) {
+  // CodeGen skips a definition whose body is still unparsed, and does not come
+  // back to it.
+  if (const auto* FD = dyn_cast<FunctionDecl>(D))
+    I.getCI()->getSema().ForceLateParsedBody(FD);
+
   // The decl was deferred by CodeGen. Force its emission.
   // FIXME: In ASTContext::DeclMustBeEmitted we should check if the
   // Decl::isUsed is set or we should be able to access CodeGen's
@@ -1818,6 +1823,10 @@ bool IsFunctionProtoType(ConstTypeRef TyRef) {
   return INTEROP_RETURN(llvm::isa_and_nonnull<clang::FunctionProtoType>(T));
 }
 
+static const clang::Stmt* GetParsedBody(const clang::FunctionDecl* Fn) {
+  return getSema().ForceLateParsedBody(Fn) ? Fn->getBody() : nullptr;
+}
+
 static std::optional<AllocType>
 AnalyzeAllocType(const clang::FunctionDecl* Fn,
                  std::unordered_map<const clang::FunctionDecl*,
@@ -2076,7 +2085,7 @@ AnalyzeAllocType(const clang::FunctionDecl* Fn,
   const clang::QualType QT = Fn->getReturnType();
   if (!QT->isPointerType())
     return AllocType::None;
-  const Stmt* fnBody = Fn->getBody();
+  const Stmt* fnBody = GetParsedBody(Fn);
   if (!fnBody)
     return AllocType::Unknown;
   const auto* CmpStmt = dyn_cast<clang::CompoundStmt>(fnBody);
@@ -2296,7 +2305,7 @@ static bool AnalyzeDeallocType(
     std::unordered_map<const FunctionDecl*,
                        std::optional<std::vector<DeallocType>>>& visitedFuncs) {
   const unsigned int numParam = FD->getNumParams();
-  const auto* S = FD->getBody();
+  const auto* S = GetParsedBody(FD);
   if (!S) {
     valPerParam.assign(numParam, DeallocType::Opaque);
     visitedFuncs[FD] = valPerParam;
