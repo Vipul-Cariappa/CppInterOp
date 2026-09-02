@@ -4710,12 +4710,12 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << ":"
                      << "Cannot make wrapper for a deleted function!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "function!";
-        return 0;
+      // } else if (Definition->isLateTemplateParsed()) {
+      //   llvm::errs() << "TClingCallFunc::make_wrapper"
+      //                << ":"
+      //                << "Cannot make wrapper for a late template parsed "
+      //                   "function!";
+      //   return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -4742,12 +4742,12 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << "Cannot make wrapper for a deleted member function "
                         "of a specialization!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "member function of a specialization!";
-        return 0;
+      // } else if (Definition->isLateTemplateParsed()) {
+      //   llvm::errs() << "TClingCallFunc::make_wrapper"
+      //                << ":"
+      //                << "Cannot make wrapper for a late template parsed "
+      //                   "member function of a specialization!";
+      //   return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -4767,12 +4767,12 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << "Cannot make wrapper for a deleted function "
                         "template specialization!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "function template specialization!";
-        return 0;
+      // } else if (Definition->isLateTemplateParsed()) {
+      //   llvm::errs() << "TClingCallFunc::make_wrapper"
+      //                << ":"
+      //                << "Cannot make wrapper for a late template parsed "
+      //                   "function template specialization!";
+      //   return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -4795,12 +4795,12 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << "Cannot make wrapper for a deleted dependent function "
                         "template specialization!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "dependent function template specialization!";
-        return 0;
+      // } else if (Definition->isLateTemplateParsed()) {
+      //   llvm::errs() << "TClingCallFunc::make_wrapper"
+      //                << ":"
+      //                << "Cannot make wrapper for a late template parsed "
+      //                   "dependent function template specialization!";
+      //   return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -5329,6 +5329,7 @@ InterpRef CreateInterpreter(const std::vector<const char*>& Args /*={}*/,
     ArgvStorage.push_back(ResourceDir);
   }
   ArgvStorage.push_back("-std=c++14");
+  ArgvStorage.push_back("-fparse-functions-ondemand");
 #ifdef _WIN32
   // FIXME : Workaround Sema::PushDeclContext assert on windows
   ArgvStorage.push_back("-fno-delayed-template-parsing");
