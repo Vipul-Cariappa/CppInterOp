@@ -2825,7 +2825,11 @@ void* GetFunctionAddress(FuncRef method) {
         !FD->getDefinition())
       InstantiateFunctionDefinition(D);
     ASTContext& C = getASTContext();
-    if (isDiscardableGVALinkage(C.GetGVALinkageForFunction(FD)))
+    // A body on-demand parsing has not parsed has not been emitted either, so
+    // there is no symbol to find, whatever the function's linkage.
+    const bool WasUnparsed = !FD->getBody();
+    if (isDiscardableGVALinkage(C.GetGVALinkageForFunction(FD)) ||
+        (WasUnparsed && getSema().ForceLateParsedBody(FD)))
       ForceCodeGen(FD, getInterp());
     return INTEROP_RETURN(GetFunctionAddress(FD));
   }
