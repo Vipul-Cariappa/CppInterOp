@@ -47,3 +47,6 @@ install*
 /bazel-CppInterOp
 # Registry-specific; consumers regenerate. Not vendored upstream.
 /MODULE.bazel.lock
+
+build*/
+compile_commands.json

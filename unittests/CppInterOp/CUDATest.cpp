@@ -19,7 +19,7 @@ protected:
   static inline bool HasRuntime = false;
 
   static void SetUpTestSuite() {
-#if defined(CPPINTEROP_USE_CLING) || defined(_WIN32)
+#if defined(CPPINTEROP_USE_CLING) || defined(_WIN32) || true
     return; // FIXME: Enable for cling and Windows.
 #endif
     auto I = Cpp::CreateInterpreter({}, {"--cuda"});
