@@ -236,6 +236,38 @@ if(NOT CPPINTEROP_SHARED_LIBRARY_VERSIONING)
   set_property(TARGET clangCppInterOp PROPERTY SOVERSION)
 endif()
 
+# Bind calls to functions defined in the library to those definitions, as
+# libLLVM.so and libclang-cpp.so do: avoids PLT indirection and keeps another
+# copy of the statically linked LLVM/Clang in the process from interposing.
+# The check is our own: LLVM's LLVM_LINKER_SUPPORTS_B_SYMBOLIC_FUNCTIONS only
+# exists since LLVM 21. A static archive is never linked itself, so there the
+# flag goes to the link of whatever consumes it.
+# wasm-ld has no -Bsymbolic-functions, only -Bsymbolic, which binds data
+# symbols locally too; it warns when the consuming link is not -shared.
+# Mach-O needs nothing: the two-level namespace already binds calls to the
+# library's own non-weak definitions, and ld64 has no such flag.
+set(_cppinterop_symbolic_flag)
+if(EMSCRIPTEN)
+  set(_cppinterop_symbolic_flag LINKER:-Bsymbolic)
+elseif(NOT APPLE)
+  include(CheckLinkerFlag)
+  check_linker_flag(CXX "-Wl,-Bsymbolic-functions"
+                    CPPINTEROP_LINKER_SUPPORTS_B_SYMBOLIC_FUNCTIONS)
+  if(CPPINTEROP_LINKER_SUPPORTS_B_SYMBOLIC_FUNCTIONS)
+    set(_cppinterop_symbolic_flag LINKER:-Bsymbolic-functions)
+  endif()
+endif()
+if(_cppinterop_symbolic_flag)
+  get_target_property(_cppinterop_lib_type clangCppInterOp TYPE)
+  if(_cppinterop_lib_type STREQUAL "STATIC_LIBRARY")
+    set(_cppinterop_symbolic_scope INTERFACE)
+  else()
+    set(_cppinterop_symbolic_scope PRIVATE)
+  endif()
+  target_link_options(clangCppInterOp ${_cppinterop_symbolic_scope}
+                      ${_cppinterop_symbolic_flag})
+endif()
+
 if(EMSCRIPTEN)
   if(BUILD_SHARED_LIBS)
   # FIXME: When dynamically linking the Emscripten shared library to the
