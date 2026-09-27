@@ -5,9 +5,9 @@
 
 #include "CppInterOp/CppInterOp.h"
 
-#include <CppInterOp/Error.h>
 #include <iostream>
 #include <string_view>
+#include <utility>
 #include <tuple>
 
 using namespace Cpp;
@@ -37,19 +37,19 @@ static constexpr auto DispatchMap = std::tuple{
 // NOLINTEND(cppcoreguidelines-pro-type-cstyle-cast)
 
 template <std::size_t I = 0>
-static CppFnPtrTy find_function(std::string_view name) {
+static CppFnPtrTy findFunction(std::string_view name) {
   if constexpr (I < std::tuple_size_v<decltype(DispatchMap)>) {
     const auto& entry = std::get<I>(DispatchMap);
     if (entry.first == name)
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       return reinterpret_cast<CppFnPtrTy>(entry.second);
-    return find_function<I + 1>(name);
+    return findFunction<I + 1>(name);
   }
   return nullptr;
 }
 
 extern "C" CPPINTEROP_API CppFnPtrTy CppGetProcAddress(const char* funcName) {
-  auto fn = find_function(funcName);
+  auto fn = findFunction(funcName);
   if (!fn)
     std::cerr << "[CppInterOp Dispatch] Failed to find API: " << funcName
               << " May need to be ported to CppInterOp.td\n";
