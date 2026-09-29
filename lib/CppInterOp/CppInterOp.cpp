@@ -2697,7 +2697,7 @@ BestOverloadFunctionMatch(const std::vector<FuncRef>& candidates,
                           const std::vector<TemplateArgInfo>& arg_types,
                           std::vector<FuncRef>& ambiguous_candidates,
                           bool is_operator) {
-  INTEROP_TRACE(candidates, explicit_types, arg_types, ambiguous_candidates,
+  INTEROP_TRACE(candidates, explicit_types, arg_types, INTEROP_OUT(ambiguous_candidates),
                 is_operator);
   auto& S = getSema();
   auto& C = S.getASTContext();
@@ -2763,6 +2763,9 @@ BestOverloadFunctionMatch(const std::vector<FuncRef>& candidates,
 
   for (auto i : candidates) {
     auto* D = const_cast<Decl*>(unwrap<Decl>(i));
+    if (auto* USD = dyn_cast_or_null<UsingShadowDecl>(D))
+      D = USD->getTargetDecl();
+
     if (auto* CXXMD = dyn_cast<CXXMethodDecl>(D);
         CXXMD && !Cpp::IsConstructor(CXXMD) && !CXXMD->isStatic()) {
       S.AddMethodCandidate(DeclAccessPair::make(CXXMD, CXXMD->getAccess()),
