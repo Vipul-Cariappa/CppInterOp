@@ -122,7 +122,9 @@ using namespace Cpp;
 namespace Cpp {
 
 #define CPPINTEROP_API_FUNC(DN, CN, Ret, DeclArgs, CallArgs, RawTypes)         \
-  inline Ret CN DeclArgs { return ::CppInternal::DispatchRaw::DN CallArgs; }
+  CPPINTEROP_ALWAYS_INLINE Ret CN DeclArgs {                                   \
+    return ::CppInternal::DispatchRaw::DN CallArgs;                            \
+  }
 #include "CppInterOp/CppInterOpAPI.inc"
 
 /// Initialize all CppInterOp API from the dynamically loaded library.
