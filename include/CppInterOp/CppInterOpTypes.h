@@ -469,6 +469,11 @@ inline ValueKind operator|(ValueKind a, ValueKind b) {
                                 static_cast<std::uint8_t>(b));
 }
 
+inline ValueKind operator^(ValueKind a, ValueKind b) {
+  return static_cast<ValueKind>(static_cast<std::uint8_t>(a) ^
+                                static_cast<std::uint8_t>(b));
+}
+
 /// A class modeling function calls for functions produced by the interpreter
 /// in compiled code. It provides an information if we are calling a standard
 /// function, constructor or destructor.
