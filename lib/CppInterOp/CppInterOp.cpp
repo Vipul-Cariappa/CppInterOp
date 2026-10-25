@@ -5327,6 +5327,9 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
     }
   }
   if (Definition) {
+    // A body left unparsed -- by on-demand or by delayed template parsing --
+    // is no obstacle: the wrapper is C++ source that calls the function, and
+    // compiling that call is the use that makes Sema parse the body.
     FunctionDecl::TemplatedKind TK = Definition->getTemplatedKind();
     switch (TK) {
     case FunctionDecl::TK_NonTemplate: {
@@ -5335,12 +5338,6 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
         llvm::errs() << "TClingCallFunc::make_wrapper"
                      << ":"
                      << "Cannot make wrapper for a deleted function!";
-        return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "function!";
         return 0;
       }
       // else if (Definition->isDefaulted()) {
@@ -5368,12 +5365,6 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << "Cannot make wrapper for a deleted member function "
                         "of a specialization!";
         return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "member function of a specialization!";
-        return 0;
       }
       // else if (Definition->isDefaulted()) {
       //   // Might not have a body, but we can still use it.
@@ -5392,12 +5383,6 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << ":"
                      << "Cannot make wrapper for a deleted function "
                         "template specialization!";
-        return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "function template specialization!";
         return 0;
       }
       // else if (Definition->isDefaulted()) {
@@ -5420,12 +5405,6 @@ int get_wrapper_code(compat::Interpreter& I, const FunctionDecl* FD,
                      << ":"
                      << "Cannot make wrapper for a deleted dependent function "
                         "template specialization!";
-        return 0;
-      } else if (Definition->isLateTemplateParsed()) {
-        llvm::errs() << "TClingCallFunc::make_wrapper"
-                     << ":"
-                     << "Cannot make wrapper for a late template parsed "
-                        "dependent function template specialization!";
         return 0;
       }
       // else if (Definition->isDefaulted()) {
