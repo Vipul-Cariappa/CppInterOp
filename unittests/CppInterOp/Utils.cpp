@@ -77,6 +77,11 @@ void TestUtils::GetAllSubDecls(Decl *D, std::vector<Decl*>& SubDecls,
                                bool filter_implicitGenerated /* = false */) {
   if (!isa_and_nonnull<DeclContext>(D))
     return;
+  // On-demand record parsing leaves a class body as tokens until something
+  // needs the type complete. Listing what it declares is such a need, and one
+  // that reaching into the AST directly does not express.
+  if (Decl* Def = static_cast<Decl*>(Cpp::GetOrForceDefinition(D).data))
+    D = Def;
   DeclContext *DC = cast<DeclContext>(D);
   for (auto *Di : DC->decls()) {
     if (filter_implicitGenerated && Di->isImplicit())
