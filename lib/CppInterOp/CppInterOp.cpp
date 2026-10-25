@@ -3251,6 +3251,34 @@ bool IsConversionOperator(ConstFuncRef func) {
   return INTEROP_RETURN(llvm::isa_and_nonnull<CXXConversionDecl>(D));
 }
 
+// A function the interpreter knows under exactly this symbol name whose body
+// on-demand parsing has not parsed, and which has therefore never been
+// emitted. Its body is parsed here, so the caller only has to emit it. Only a
+// function whose symbol name is its source name -- extern "C", or C -- can be
+// found this way: a mangled name is not something to look up in the AST.
+static FunctionDecl* FindUnemittedFunction(const char* name) {
+  if (!compat::kSupportsOnDemandParsing || !name || !*name)
+    return nullptr;
+
+  Sema& S = getSema();
+  ASTContext& C = S.getASTContext();
+  clang::LookupResult R(S, &C.Idents.get(name), SourceLocation(),
+                        Sema::LookupOrdinaryName);
+  compat::SynthesizingCodeRAII RAII(&getInterp());
+  CppInternal::utils::Lookup::Named(&S, R, C.getTranslationUnitDecl());
+  for (NamedDecl* ND : R) {
+    auto* FD = dyn_cast<FunctionDecl>(ND);
+    if (!FD || FD->getBody())
+      continue;
+    std::unique_ptr<MangleContext> MangleCtxt(C.createMangleContext());
+    if (MangleCtxt->shouldMangleDeclName(FD))
+      continue;
+    if (GetParsedBody(FD))
+      return FD;
+  }
+  return nullptr;
+}
+
 void* GetFunctionAddress(const char* mangled_name) {
   INTEROP_TRACE(mangled_name);
   auto& I = getInterp();
@@ -3259,6 +3287,19 @@ void* GetFunctionAddress(const char* mangled_name) {
     llvm::consumeError(std::move(Err)); // nullptr if missing
   else
     return INTEROP_RETURN(llvm::jitTargetAddressToPointer<void*>(*FDAorErr));
+
+  // On-demand parsing does not parse the body of a function nothing has used,
+  // so it was never emitted and there is no symbol -- yet. Asking for the
+  // address is the use.
+  if (FunctionDecl* FD = FindUnemittedFunction(mangled_name)) {
+    ForceCodeGen(FD, I);
+    auto RetryOrErr = compat::getSymbolAddress(I, mangled_name);
+    if (llvm::Error Err = RetryOrErr.takeError())
+      llvm::consumeError(std::move(Err));
+    else
+      return INTEROP_RETURN(
+          llvm::jitTargetAddressToPointer<void*>(*RetryOrErr));
+  }
 
   return INTEROP_RETURN(nullptr);
 }
