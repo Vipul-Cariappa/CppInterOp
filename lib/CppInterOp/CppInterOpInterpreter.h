@@ -463,19 +463,26 @@ public:
     if (!PTU)
       return PTU.takeError();
     if (PTU->TheModule) {
-#if CLANG_VERSION_MAJOR < 24
-      compat::dedupeWeakEmulatedTLS(*PTU->TheModule, DedupedWeakTLS);
-#endif
-      // WORKAROUND: see bindProcessWeakGlobals in Compatibility.h -- remove
-      // with the pass once the clang JIT fix lands.
-#if !defined(_WIN32) && CPPINTEROP_WORKAROUND_BIND_PROCESS_WEAK_GLOBALS
-      if (!outOfProcess)
-        compat::bindProcessWeakGlobals(*PTU->TheModule);
-#endif
+      SanitizeModule(*PTU->TheModule);
       if (llvm::Error Err = inner->Execute(*PTU))
         return Err;
     }
     return llvm::Error::success();
+  }
+
+  /// The fixups a module needs before it goes to the JIT. Parse() hands back
+  /// a module untouched, so a caller that executes one of its own has to run
+  /// these itself.
+  void SanitizeModule([[maybe_unused]] llvm::Module& M) {
+#if CLANG_VERSION_MAJOR < 24
+    compat::dedupeWeakEmulatedTLS(M, DedupedWeakTLS);
+#endif
+    // WORKAROUND: see bindProcessWeakGlobals in Compatibility.h -- remove
+    // with the pass once the clang JIT fix lands.
+#if !defined(_WIN32) && CPPINTEROP_WORKAROUND_BIND_PROCESS_WEAK_GLOBALS
+    if (!outOfProcess)
+      compat::bindProcessWeakGlobals(M);
+#endif
   }
 
   llvm::Error Undo(unsigned N = 1) { return compat::Undo(*inner, N); }

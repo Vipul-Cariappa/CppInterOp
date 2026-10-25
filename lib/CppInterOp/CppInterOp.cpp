@@ -404,6 +404,7 @@ static void ForceCodeGen(Decl* D, compat::Interpreter& I) {
       continue; // nothing to do
     GV.setLinkage(llvm::GlobalValue::WeakAnyLinkage);
   }
+  I.SanitizeModule(*GeneratedPTU->TheModule);
   if (auto Err = I.Execute(*GeneratedPTU))
     llvm::logAllUnhandledErrors(std::move(Err), llvm::errs(),
                                 "[ForceCodeGen] Failed to execute PTU:");
@@ -486,6 +487,8 @@ static bool EmitVariableViaOdrUse(compat::Interpreter& I, VarDecl* VD) {
   // bug SynthesizingCodeRAII's clang-repl destructor should eventually
   // own. Drop this when it does.
   auto GeneratedPTU = I.Parse("");
+  if (GeneratedPTU && GeneratedPTU->TheModule)
+    I.SanitizeModule(*GeneratedPTU->TheModule);
   if (llvm::Error Err =
           !GeneratedPTU ? GeneratedPTU.takeError() : I.Execute(*GeneratedPTU)) {
     llvm::consumeError(std::move(Err));
