@@ -924,6 +924,18 @@ static CXXRecordDecl* GetCXXRecordDefinition(const Decl* D) {
       GetOrForceDefinition(DeclRef(const_cast<Decl*>(D)))));
 }
 
+// The DeclContext of D, with a class body on-demand parsing has not reached
+// yet parsed first: what a class declares is only there once its
+// member-specification has been parsed, and reading that list -- looking a
+// name up in the class, or walking its declarations -- is a need for the
+// complete type that Sema does not see.
+static DeclContext* GetCompleteDeclContext(const Decl* D) {
+  if (auto* Def = GetCXXRecordDefinition(D))
+    return Def;
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return dyn_cast_or_null<DeclContext>(const_cast<Decl*>(D));
+}
+
 size_t SizeOf(ConstDeclRef DRef) {
   INTEROP_TRACE(DRef);
   assert(DRef);
@@ -1013,7 +1025,10 @@ static bool isSmartPointer(const RecordType* RT) {
     return !Result.empty();
   };
 
-  const RecordDecl* Record = RT->getDecl();
+  const auto* Record = cast_or_null<RecordDecl>(
+      dyn_cast_or_null<Decl>(GetCompleteDeclContext(RT->getDecl())));
+  if (!Record)
+    return false;
   if (IsUseCountPresent(Record))
     return true;
 
@@ -1491,11 +1506,10 @@ bool HasReachableUsingDirective(const clang::DeclContext* DC) {
 DeclRef GetNamed(const std::string& name, ConstDeclRef parent /*= nullptr*/) {
   INTEROP_TRACE(name, parent);
   clang::DeclContext* Within = nullptr;
-  if (parent) {
-    auto* D = unwrap<clang::Decl>(GetUnderlyingScope(parent));
-    Within = llvm::dyn_cast<clang::DeclContext>(D);
-  }
   compat::SynthesizingCodeRAII RAII(&getInterp());
+  if (parent)
+    Within =
+        GetCompleteDeclContext(unwrap<clang::Decl>(GetUnderlyingScope(parent)));
   if (Within)
     Within->getPrimaryContext()->buildLookup();
 
@@ -1552,11 +1566,10 @@ DeclRef GetNamed(const std::string& name, ConstDeclRef parent /*= nullptr*/) {
 bool IsVisibleName(const std::string& name, ConstDeclRef parent /*= nullptr*/) {
   INTEROP_TRACE(name, parent);
   clang::DeclContext* Within = nullptr;
-  if (parent) {
-    auto* D = unwrap<clang::Decl>(GetUnderlyingScope(parent));
-    Within = llvm::dyn_cast<clang::DeclContext>(D);
-  }
   compat::SynthesizingCodeRAII RAII(&getInterp());
+  if (parent)
+    Within =
+        GetCompleteDeclContext(unwrap<clang::Decl>(GetUnderlyingScope(parent)));
   if (Within)
     Within->getPrimaryContext()->buildLookup();
 
@@ -1944,7 +1957,7 @@ std::vector<FuncRef> GetFunctionsUsingName(ConstDeclRef DRef,
                         RedeclarationKind::ForVisibleRedeclaration);
 
   compat::SynthesizingCodeRAII RAII(&getInterp());
-  CppInternal::utils::Lookup::Named(&S, R, Decl::castToDeclContext(D));
+  CppInternal::utils::Lookup::Named(&S, R, GetCompleteDeclContext(D));
 
   if (R.empty())
     return INTEROP_RETURN(funcs);
@@ -2878,13 +2891,10 @@ bool IsTemplatedFunction(ConstFuncRef func) {
 // the template function exists and >1 means overloads
 bool ExistsFunctionTemplate(const std::string& name, ConstDeclRef parent) {
   INTEROP_TRACE(name, parent);
-  const DeclContext* Within = nullptr;
-  if (parent) {
-    const auto* D = unwrap<Decl>(parent);
-    Within = llvm::dyn_cast<DeclContext>(D);
-  }
-
   compat::SynthesizingCodeRAII RAII(&getInterp());
+  const DeclContext* Within =
+      parent ? GetCompleteDeclContext(unwrap<Decl>(parent)) : nullptr;
+
   auto* ND = CppInternal::utils::Lookup::Named(&getSema(), name, Within);
 
   if ((intptr_t)ND == (intptr_t)0)
@@ -2952,9 +2962,8 @@ bool GetClassTemplatedMethods(const std::string& name, ConstDeclRef parent,
   DeclarationName DName = &getASTContext().Idents.get(name);
   clang::LookupResult R(S, DName, SourceLocation(), Sema::LookupOrdinaryName,
                         RedeclarationKind::ForVisibleRedeclaration);
-  auto* DC = clang::Decl::castToDeclContext(DU);
-
   compat::SynthesizingCodeRAII RAII(&getInterp());
+  auto* DC = GetCompleteDeclContext(DU);
   CppInternal::utils::Lookup::Named(&S, R, DC);
 
   if (R.getResultKind() == clang::LookupResultKind::NotFound && funcs.empty())
@@ -3673,13 +3682,10 @@ void GetEnumConstantDatamembers(ConstDeclRef DRef,
 
 DeclRef LookupDatamember(const std::string& name, ConstDeclRef parent) {
   INTEROP_TRACE(name, parent);
-  const clang::DeclContext* Within = nullptr;
-  if (parent) {
-    const auto* D = unwrap<clang::Decl>(parent);
-    Within = llvm::dyn_cast<clang::DeclContext>(D);
-  }
-
   compat::SynthesizingCodeRAII RAII(&getInterp());
+  const clang::DeclContext* Within =
+      parent ? GetCompleteDeclContext(unwrap<clang::Decl>(parent)) : nullptr;
+
   auto* ND = CppInternal::utils::Lookup::Named(&getSema(), name, Within);
   if (ND && ND != (clang::NamedDecl*)-1) {
     if (llvm::isa_and_nonnull<clang::FieldDecl>(ND)) {
@@ -6640,10 +6646,14 @@ void GetAllCppNames(ConstDeclRef DRef, std::set<std::string>& names) {
 
   compat::SynthesizingCodeRAII RAII(&getInterp());
 
-  if (const auto* TD = dyn_cast_or_null<TagDecl>(D)) {
-    DC = clang::TagDecl::castToDeclContext(TD);
+  if (isa_and_nonnull<TagDecl>(D)) {
+    // Listing what a class declares needs the class complete, which under
+    // on-demand record parsing means parsing its member-specification.
+    DC = GetCompleteDeclContext(D);
     decl = DC->decls_begin();
-    decl++;
+    // The first member of a class is its injected-class-name.
+    if (decl != DC->decls_end())
+      decl++;
   } else if (const auto* ND = dyn_cast_or_null<NamespaceDecl>(D)) {
     DC = clang::NamespaceDecl::castToDeclContext(ND);
     decl = DC->decls_begin();
@@ -6670,7 +6680,8 @@ void GetEnums(ConstDeclRef DRef, std::vector<std::string>& Result) {
   if (!llvm::isa_and_nonnull<clang::DeclContext>(D))
     return INTEROP_VOID_RETURN();
 
-  auto* DC = llvm::dyn_cast<clang::DeclContext>(D);
+  compat::SynthesizingCodeRAII RAII(&getInterp());
+  auto* DC = GetCompleteDeclContext(D);
 
   llvm::SmallVector<clang::DeclContext*, 4> DCs;
   DC->collectAllContexts(DCs);
