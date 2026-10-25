@@ -388,11 +388,24 @@ static const Stmt* GetParsedBody(const FunctionDecl* Fn) {
   return Fn->getBody();
 }
 
+// Run the work a parse runs at its end. Parsing odr-uses what the code
+// names, and Sema queues the vtables and the implicit instantiations that
+// come of it rather than acting on them at once. A parse CppInterOp starts
+// from outside the parser leaves both queues standing, and the next input
+// sets them aside for its own duration -- so nothing would ever emit what
+// our parse asked for. Run them here, into the module the parse wrote to.
+static void PerformPendingSemaWork(compat::Interpreter& I) {
+  I.getSema().DefineUsedVTables();
+  I.getSema().PerformPendingInstantiations();
+}
+
 static void ForceCodeGen(Decl* D, compat::Interpreter& I) {
   // CodeGen skips a definition whose body on-demand parsing has not parsed
   // yet, and is only told about it again once the body arrives.
-  if (const auto* FD = dyn_cast<FunctionDecl>(D))
+  if (const auto* FD = dyn_cast<FunctionDecl>(D)) {
     GetParsedBody(FD);
+    PerformPendingSemaWork(I);
+  }
 
   // The decl was deferred by CodeGen. Force its emission.
   // FIXME: In ASTContext::DeclMustBeEmitted we should check if the
@@ -835,8 +848,10 @@ static TagDecl* ForceTagDefinition(TagDecl* TD, QualType QT) {
     compat::ParseLateRecordDefinition(S, TD);
 
   TagDecl* Def = TD->getDefinition();
-  if (Def && WasDeferred)
+  if (Def && WasDeferred) {
     getInterp().getCI()->getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Def));
+    PerformPendingSemaWork(getInterp());
+  }
   return Def;
 }
 
