@@ -6008,6 +6008,17 @@ InterpRef CreateInterpreter(const std::vector<const char*>& Args /*={}*/,
     ArgvStorage.push_back(ResourceDir);
   }
   ArgvStorage.push_back("-std=c++14");
+#ifndef CPPINTEROP_USE_CLING
+  // Leave a function body and a class member-specification as tokens until
+  // something needs them. A reflection session touches a small part of the
+  // headers it parses, so most of that work never has to happen. These come
+  // before the embedder's arguments, so -fno-parse-{functions,records}-ondemand
+  // turns the feature back off.
+  if (compat::kSupportsOnDemandParsing) {
+    ArgvStorage.push_back("-fparse-functions-ondemand");
+    ArgvStorage.push_back("-fparse-records-ondemand");
+  }
+#endif
 #ifdef _WIN32
   // FIXME : Workaround Sema::PushDeclContext assert on windows
   ArgvStorage.push_back("-fno-delayed-template-parsing");
