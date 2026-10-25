@@ -320,6 +320,26 @@ private:
     return std::make_tuple(stdin_fd, stdout_fd, stderr_fd);
   }
 
+  // A late parse that reflection started -- the first time it needs a class
+  // complete or a function body read -- replays the stashed tokens through a
+  // token lexer. The parser is idle at that point, so nothing reads past the
+  // end of that stream and the preprocessor keeps the exhausted lexer on its
+  // stack, where entering the next input's source file asserts on it.
+  // IncrementalParser drains the same leftovers after a parse of its own.
+  void drainLateParsedTokens() const {
+    clang::Preprocessor& PP = inner->getCompilerInstance()->getPreprocessor();
+    if (!compat::HasOnDemandParsing(PP.getLangOpts()))
+      return;
+    // A token lexer on top of the stack is exactly what a leftover stream
+    // looks like: the preprocessor nulls its file lexer while one is active.
+    clang::Token Tok;
+    while (!PP.getCurrentLexer()) {
+      PP.Lex(Tok);
+      if (Tok.is(clang::tok::eof))
+        break;
+    }
+  }
+
   std::unique_ptr<clang::Interpreter> inner;
   std::unique_ptr<IOContext> io_context;
   mutable std::unique_ptr<DynamicLibraryManager> sDLM;
@@ -446,6 +466,7 @@ public:
   }
 
   llvm::Expected<clang::PartialTranslationUnit&> Parse(llvm::StringRef Code) {
+    drainLateParsedTokens();
     return inner->Parse(Code);
   }
 
@@ -457,6 +478,7 @@ public:
     // Value-returning execution keeps clang's LastValue handling (private to
     // clang::Interpreter), so delegate. The no-value path -- used by wrapper
     // compilation -- is split so the module can be sanitized before Execute.
+    drainLateParsedTokens();
     if (V)
       return inner->ParseAndExecute(Code, V);
     auto PTU = inner->Parse(Code);
@@ -490,6 +512,7 @@ public:
   void makeEngineOnce() const {
     static bool make_engine_once = true;
     if (make_engine_once) {
+      drainLateParsedTokens();
       if (auto Err = inner->ParseAndExecute(""))
         llvm::logAllUnhandledErrors(std::move(Err), llvm::errs(), "Error:");
       make_engine_once = false;
