@@ -97,6 +97,97 @@ static inline char* GetEnv(const char* Var_Name) {
 // std::regex breaks pytorch's jit: pytorch/pytorch#49460
 #include "llvm/Support/Regex.h"
 
+namespace compat {
+
+// On-demand parsing (-fparse-functions-ondemand, -fparse-records-ondemand)
+// keeps a function body or a class member-specification as a stashed token
+// stream and has Sema parse it the first time something needs it. Reflection
+// needs both in ways Sema does not see, so CppInterOp has to ask for the parse
+// itself. The feature is not upstream, so detect it rather than assume it:
+// without it nothing is ever deferred, which is what these report.
+namespace detail {
+template <class T, class = void>
+struct OnDemandParsingTrait : std::false_type {};
+template <class T>
+struct OnDemandParsingTrait<
+    T, decltype((void)std::declval<T&>().ParseFunctionsOnDemand)>
+    : std::true_type {};
+
+template <class SemaT>
+auto ParseLateFunctionDefinition(SemaT& S, clang::FunctionDecl* FD, int)
+    -> decltype(S.ParseLateFunctionDefinition(FD)) {
+  return S.ParseLateFunctionDefinition(FD);
+}
+template <class SemaT>
+bool ParseLateFunctionDefinition(SemaT&, clang::FunctionDecl*, long) {
+  return false;
+}
+
+template <class SemaT>
+auto ParseLateRecordDefinition(SemaT& S, clang::TagDecl* TD, int)
+    -> decltype(S.ParseLateRecordDefinition(TD)) {
+  return S.ParseLateRecordDefinition(TD);
+}
+template <class SemaT>
+bool ParseLateRecordDefinition(SemaT&, clang::TagDecl*, long) {
+  return false;
+}
+
+template <class SemaT>
+auto IsLateParsedRecord(const SemaT& S, const clang::TagDecl* TD, int)
+    -> decltype(S.isLateParsedRecord(TD)) {
+  return S.isLateParsedRecord(TD);
+}
+template <class SemaT>
+bool IsLateParsedRecord(const SemaT&, const clang::TagDecl*, long) {
+  return false;
+}
+
+template <class LangOptsT>
+auto HasOnDemandParsing(const LangOptsT& LO, int)
+    -> decltype((bool)LO.ParseFunctionsOnDemand) {
+  return LO.ParseFunctionsOnDemand || LO.ParseRecordsOnDemand;
+}
+template <class LangOptsT> bool HasOnDemandParsing(const LangOptsT&, long) {
+  return false;
+}
+} // namespace detail
+
+/// Whether the Clang in use understands the on-demand parsing flags.
+inline constexpr bool kSupportsOnDemandParsing =
+    detail::OnDemandParsingTrait<clang::LangOptions>::value;
+
+/// Whether \p LO turns on either half of on-demand parsing.
+inline bool HasOnDemandParsing(const clang::LangOptions& LO) {
+  return detail::HasOnDemandParsing(LO, 0);
+}
+
+/// Parse the body of \p FD if on-demand parsing has left it unparsed. Returns
+/// true if \p FD has a body afterwards. const_cast: the parse fills in a
+/// declaration the caller only reads from.
+inline bool ParseLateFunctionDefinition(clang::Sema& S,
+                                        const clang::FunctionDecl* FD) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return detail::ParseLateFunctionDefinition(
+      S, const_cast<clang::FunctionDecl*>(FD), 0);
+}
+
+/// Whether \p TD has a member-specification that has not been parsed yet.
+inline bool IsLateParsedRecord(const clang::Sema& S, const clang::TagDecl* TD) {
+  return detail::IsLateParsedRecord(S, TD, 0);
+}
+
+/// Parse the member-specification of \p TD if on-demand parsing has left it
+/// unparsed. Returns true if \p TD has a definition afterwards.
+inline bool ParseLateRecordDefinition(clang::Sema& S,
+                                      const clang::TagDecl* TD) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return detail::ParseLateRecordDefinition(S, const_cast<clang::TagDecl*>(TD),
+                                           0);
+}
+
+} // namespace compat
+
 #ifdef CPPINTEROP_USE_CLING
 
 #include "cling/Interpreter/DynamicLibraryManager.h"
