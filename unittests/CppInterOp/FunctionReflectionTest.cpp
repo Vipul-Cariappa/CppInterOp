@@ -2382,6 +2382,49 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_GetAllocType) {
   Cpp::DeleteInterpreter();
 }
 
+// The analyses cache their verdict per function and use the cache as the
+// guard against recursion. A recursive call names whichever redeclaration was
+// visible where it was written, so starting from another redeclaration of the
+// same function must not let the cycle escape the guard.
+TYPED_TEST(CPPINTEROP_TEST_MODE,
+           FunctionReflection_AllocAnalysesRedeclarations) {
+  std::vector<Decl*> Decls;
+  std::string code = R"(
+    int* alloc_rec(int n);
+    int* alloc_rec(int n) {
+      if (n > 0)
+        return alloc_rec(n - 1);
+      return new int(n);
+    }
+
+    void dealloc_rec(int* p, int n);
+    void dealloc_rec(int* p, int n) {
+      if (n > 0)
+        dealloc_rec(p, n - 1);
+      delete p;
+    }
+  )";
+  GetAllTopLevelDecls(code, Decls, /*filter_implicitGenerated=*/true,
+                      {"-std=c++17"});
+  ASSERT_EQ(Decls.size(), 4);
+
+  // Decls[0] and Decls[2] are the forward declarations, Decls[1] and Decls[3]
+  // the definitions that the recursive calls refer to.
+  for (int i : {0, 1})
+    EXPECT_EQ(Cpp::GetAllocType(Cpp::ConstFuncRef{Decls[i]}),
+              Cpp::AllocType::New)
+        << "redeclaration " << i;
+
+  for (int i : {2, 3}) {
+    std::vector<Cpp::DeallocType> result;
+    EXPECT_TRUE(Cpp::GetDeallocType(Cpp::ConstFuncRef{Decls[i]}, result))
+        << "redeclaration " << i;
+    EXPECT_EQ(result, (std::vector<Cpp::DeallocType>{Cpp::DeallocType::Delete,
+                                                     Cpp::DeallocType::None}))
+        << "redeclaration " << i;
+  }
+}
+
 TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_GetFunctionSignature) {
   std::vector<Decl*> Decls;
   std::string code = R"(
