@@ -2437,10 +2437,15 @@ struct AllocationTraverser : RecursiveASTVisitor<AllocationTraverser> {
           break; // OO_Delete/OO_Array_Delete
         }
       }
-      auto it = visitedFuncs.find(FD);
+      // Keyed by the canonical declaration: a call resolves to whichever
+      // redeclaration was visible where it was written, and on-demand parsing
+      // moves that point to wherever the body is first needed. Two spellings
+      // of the same function must not look like two functions, or a recursive
+      // cycle escapes the guard below and answers Unknown.
+      auto it = visitedFuncs.find(FD->getCanonicalDecl());
       if (it == visitedFuncs.end()) {
         auto storedResult = IsAllocator(wrap<ConstFuncRef>(FD));
-        visitedFuncs[FD] = storedResult;
+        visitedFuncs[FD->getCanonicalDecl()] = storedResult;
         if (storedResult != AllocType::Unknown)
           return storedResult;
         return AnalyzeAllocType(FD, visitedFuncs);
@@ -2523,7 +2528,7 @@ AnalyzeAllocType(const clang::FunctionDecl* Fn,
     Traverser.VisitVarDecl(parm);
   Traverser.TraverseStmt(const_cast<clang::CompoundStmt*>(CmpStmt));
   auto res = Traverser.result;
-  visitedFuncs[Fn] = res;
+  visitedFuncs[Fn->getCanonicalDecl()] = res;
   return res;
 }
 
@@ -2534,7 +2539,7 @@ AllocType GetAllocType(ConstFuncRef Fn) {
     if (const auto* FD = dyn_cast<FunctionDecl>(D)) {
       std::unordered_map<const clang::FunctionDecl*, std::optional<AllocType>>
           visitedFuncs;
-      visitedFuncs[FD] = std::nullopt;
+      visitedFuncs[FD->getCanonicalDecl()] = std::nullopt;
       return INTEROP_RETURN(
           AnalyzeAllocType(FD, visitedFuncs).value_or(AllocType::None));
     }
@@ -2626,7 +2631,8 @@ struct DeallocationTraverser : RecursiveASTVisitor<DeallocationTraverser> {
     }
 
     // FIXME: Recursive Case
-    auto it = visitedFuncs.find(FD);
+    // Keyed by the canonical declaration; see the allocation traverser.
+    auto it = visitedFuncs.find(FD->getCanonicalDecl());
     if (it != visitedFuncs.end()) {
       // Function calls itself, or a cycle recursion
       if (it->second == std::nullopt)
@@ -2635,7 +2641,7 @@ struct DeallocationTraverser : RecursiveASTVisitor<DeallocationTraverser> {
       return true;
     }
     std::vector<DeallocType> calleeVec;
-    visitedFuncs[FD] = std::nullopt;
+    visitedFuncs[FD->getCanonicalDecl()] = std::nullopt;
     AnalyzeDeallocType(FD, calleeVec, visitedFuncs);
     joinVectors(calleeVec, CE);
     return true;
@@ -2734,20 +2740,20 @@ static bool AnalyzeDeallocType(
   const auto* S = GetParsedBody(FD);
   if (!S) {
     valPerParam.assign(numParam, DeallocType::Opaque);
-    visitedFuncs[FD] = valPerParam;
+    visitedFuncs[FD->getCanonicalDecl()] = valPerParam;
     return false;
   }
   const auto* CmpStmt = dyn_cast<CompoundStmt>(S);
   if (!CmpStmt) {
     // FIXME: try catch block are not handled
     valPerParam.assign(numParam, DeallocType::Opaque);
-    visitedFuncs[FD] = valPerParam;
+    visitedFuncs[FD->getCanonicalDecl()] = valPerParam;
     return false;
   }
   valPerParam.assign(numParam, DeallocType::None);
   DeallocationTraverser Traverser(valPerParam, visitedFuncs);
   Traverser.TraverseStmt(const_cast<CompoundStmt*>(CmpStmt));
-  visitedFuncs[FD] = valPerParam;
+  visitedFuncs[FD->getCanonicalDecl()] = valPerParam;
   return true;
 }
 
@@ -2763,7 +2769,7 @@ bool GetDeallocType(ConstFuncRef Fn, std::vector<DeallocType>& valPerParam) {
   std::unordered_map<const FunctionDecl*,
                      std::optional<std::vector<DeallocType>>>
       visitedFuncs;
-  visitedFuncs[FD] = std::nullopt;
+  visitedFuncs[FD->getCanonicalDecl()] = std::nullopt;
   return INTEROP_RETURN(AnalyzeDeallocType(FD, valPerParam, visitedFuncs));
 }
 
