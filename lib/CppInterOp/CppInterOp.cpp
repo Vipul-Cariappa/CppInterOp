@@ -374,7 +374,22 @@ bool DeleteInterpreter(InterpRef I /*=nullptr*/) {
 static clang::Sema& getSema() { return getInterp().getCI()->getSema(); }
 static clang::ASTContext& getASTContext() { return getSema().getASTContext(); }
 
+// The body of Fn, parsed first if on-demand parsing has left it a stashed
+// token stream. Reading or emitting a body is not a use Sema sees, so the
+// parse has to be asked for. Returns null if Fn has no definition at all.
+static const Stmt* GetParsedBody(const FunctionDecl* Fn) {
+  const FunctionDecl* Def = nullptr;
+  if (Fn->hasBody(Def) && !Def->getBody())
+    compat::ParseLateFunctionDefinition(getSema(), Def);
+  return Fn->getBody();
+}
+
 static void ForceCodeGen(Decl* D, compat::Interpreter& I) {
+  // CodeGen skips a definition whose body on-demand parsing has not parsed
+  // yet, and is only told about it again once the body arrives.
+  if (const auto* FD = dyn_cast<FunctionDecl>(D))
+    GetParsedBody(FD);
+
   // The decl was deferred by CodeGen. Force its emission.
   // FIXME: In ASTContext::DeclMustBeEmitted we should check if the
   // Decl::isUsed is set or we should be able to access CodeGen's
@@ -2439,7 +2454,7 @@ AnalyzeAllocType(const clang::FunctionDecl* Fn,
   const clang::QualType QT = Fn->getReturnType();
   if (!QT->isPointerType())
     return AllocType::None;
-  const Stmt* fnBody = Fn->getBody();
+  const Stmt* fnBody = GetParsedBody(Fn);
   if (!fnBody)
     return AllocType::Unknown;
   const auto* CmpStmt = dyn_cast<clang::CompoundStmt>(fnBody);
@@ -2659,7 +2674,7 @@ static bool AnalyzeDeallocType(
     std::unordered_map<const FunctionDecl*,
                        std::optional<std::vector<DeallocType>>>& visitedFuncs) {
   const unsigned int numParam = FD->getNumParams();
-  const auto* S = FD->getBody();
+  const auto* S = GetParsedBody(FD);
   if (!S) {
     valPerParam.assign(numParam, DeallocType::Opaque);
     visitedFuncs[FD] = valPerParam;
@@ -3224,7 +3239,10 @@ void* GetFunctionAddress(FuncRef method) {
         !FD->getDefinition())
       InstantiateFunctionDefinition(D);
     ASTContext& C = getASTContext();
-    if (isDiscardableGVALinkage(C.GetGVALinkageForFunction(FD)))
+    // A body on-demand parsing has not parsed has not been emitted either, so
+    // there is no symbol to find, whatever the function's linkage.
+    const bool WasUnparsed = !FD->getBody() && GetParsedBody(FD);
+    if (WasUnparsed || isDiscardableGVALinkage(C.GetGVALinkageForFunction(FD)))
       ForceCodeGen(FD, getInterp());
     return INTEROP_RETURN(GetFunctionAddress(FD));
   }
