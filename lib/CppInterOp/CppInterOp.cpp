@@ -371,6 +371,10 @@ bool DeleteInterpreter(InterpRef I /*=nullptr*/) {
   return INTEROP_RETURN(true);
 }
 
+// The definition of D if D is a class, completed first if it has none yet:
+// see the definition below.
+static CXXRecordDecl* GetCXXRecordDefinition(const Decl* D);
+
 static clang::Sema& getSema() { return getInterp().getCI()->getSema(); }
 static clang::ASTContext& getASTContext() { return getSema().getASTContext(); }
 
@@ -696,7 +700,7 @@ bool IsAggregate(ConstDeclRef DRef) {
       return INTEROP_RETURN(true);
 
   // struct, class, union
-  if (const auto* CXXRD = dyn_cast<CXXRecordDecl>(D))
+  if (const auto* CXXRD = GetCXXRecordDefinition(D))
     return INTEROP_RETURN(CXXRD->isAggregate());
 
   return INTEROP_RETURN(false);
@@ -757,9 +761,8 @@ bool IsFunctionPointerType(ConstTypeRef TyRef) {
 bool IsClassPolymorphic(ConstDeclRef DRef) {
   INTEROP_TRACE(DRef);
   const auto* D = unwrap<Decl>(DRef);
-  if (const auto* CXXRD = llvm::dyn_cast<CXXRecordDecl>(D))
-    if (const auto* CXXRDD = CXXRD->getDefinition())
-      return INTEROP_RETURN(CXXRDD->isPolymorphic());
+  if (const auto* CXXRDD = GetCXXRecordDefinition(D))
+    return INTEROP_RETURN(CXXRDD->isPolymorphic());
   return INTEROP_RETURN(false);
 }
 
@@ -810,6 +813,33 @@ protected:
 };
 } // namespace
 
+// The definition of TD, instantiated or parsed if it does not have one yet.
+// Returns null for a tag that cannot be given a definition.
+static TagDecl* ForceTagDefinition(TagDecl* TD, QualType QT) {
+  if (TagDecl* Def = TD->getDefinition())
+    return Def;
+
+  clang::Sema& S = getSema();
+  // Whether on-demand parsing is holding the body as tokens. CodeGen walks a
+  // class to register its static data members and nested classes, and it
+  // walked this one while the body was not there, so it has to be handed the
+  // definition once the body arrives -- otherwise a reference to such a
+  // member comes out as an external declaration with nothing to resolve it.
+  const bool WasDeferred = compat::IsLateParsedRecord(S, TD);
+
+  compat::SynthesizingCodeRAII RAII(&getInterp());
+  S.isCompleteType(GetValidSLoc(S), QT);
+  // An external source may answer with a definition whose body on-demand
+  // parsing then defers in turn; ask for that parse too.
+  if (!TD->getDefinition())
+    compat::ParseLateRecordDefinition(S, TD);
+
+  TagDecl* Def = TD->getDefinition();
+  if (Def && WasDeferred)
+    getInterp().getCI()->getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Def));
+  return Def;
+}
+
 // See TClingClassInfo::IsLoaded
 bool IsComplete(ConstDeclRef DRef) {
   INTEROP_TRACE(DRef);
@@ -840,10 +870,17 @@ bool IsComplete(ConstDeclRef DRef) {
     return INTEROP_RETURN(complete);
   }
 
-  if (const auto* CXXRD = dyn_cast<CXXRecordDecl>(D))
-    return INTEROP_RETURN(CXXRD->hasDefinition());
-  else if (const auto* TD = dyn_cast<TagDecl>(D))
-    return INTEROP_RETURN(TD->getDefinition());
+  // A class whose member-specification on-demand parsing has not reached yet
+  // is complete as far as the source is concerned; nothing has needed it so
+  // far, and asking is that need.
+  if (const auto* TD = dyn_cast<TagDecl>(D)) {
+    if (TD->getDefinition())
+      return INTEROP_RETURN(true);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+    auto* MutTD = const_cast<TagDecl*>(TD);
+    return INTEROP_RETURN(
+        ForceTagDefinition(MutTD, compat::GetTypeFromDecl(MutTD)) != nullptr);
+  }
 
   // Everything else is considered complete.
   return INTEROP_RETURN(true);
@@ -856,16 +893,9 @@ DeclRef GetOrForceDefinition(DeclRef DRef) {
 
   auto* D = unwrap<clang::Decl>(DRef);
 
-  if (auto* TD = dyn_cast<TagDecl>(D)) {
-    if (!TD->getDefinition()) {
-      clang::Sema& S = getSema();
-      QualType QT = QualType::getFromOpaquePtr(GetTypeFromScope(DRef).data);
-      SourceLocation fakeLoc = GetValidSLoc(S);
-      compat::SynthesizingCodeRAII RAII(&getInterp());
-      S.isCompleteType(fakeLoc, QT);
-    }
-    return INTEROP_RETURN(TD->getDefinition());
-  }
+  if (auto* TD = dyn_cast<TagDecl>(D))
+    return INTEROP_RETURN(ForceTagDefinition(
+        TD, QualType::getFromOpaquePtr(GetTypeFromScope(DRef).data)));
 
   if (auto* FD = dyn_cast<FunctionDecl>(D)) {
     if (!FD->getDefinition() && FD->getTemplateInstantiationPattern())
@@ -1728,8 +1758,10 @@ int64_t GetBaseClassOffset(ConstDeclRef derived, ConstDeclRef base,
   const auto* BD = unwrap<Decl>(base);
   if (!isa<CXXRecordDecl>(DD) || !isa<CXXRecordDecl>(BD))
     return INTEROP_RETURN(-1);
-  const auto* DCXXRD = cast<CXXRecordDecl>(DD);
-  const auto* BCXXRD = cast<CXXRecordDecl>(BD);
+  const auto* DCXXRD = GetCXXRecordDefinition(DD);
+  const auto* BCXXRD = GetCXXRecordDefinition(BD);
+  if (!DCXXRD || !BCXXRD)
+    return INTEROP_RETURN(-1);
   // GCC's -Wmaybe-uninitialized false-positives here only under ASan:
   // -fsanitize=address keeps the SmallDenseMap's union storage live across
   // poison/unpoison calls and blocks the SROA pass that normally folds away
@@ -1770,16 +1802,13 @@ static void GetClassDecls(ConstDeclRef DRef, std::vector<HandleType>& methods) {
   if (!D || !isa<CXXRecordDecl>(D))
     return;
 
-  auto* CXXRD = dyn_cast<CXXRecordDecl>(D);
   compat::SynthesizingCodeRAII RAII(&getInterp());
-  if (auto* CTSD = dyn_cast<ClassTemplateSpecializationDecl>(CXXRD)) {
-    QualType QT = compat::GetTypeFromDecl(CTSD);
-    if (!getSema().isCompleteType(CTSD->getLocation(), QT))
-      return; // Unsuccesfull instantiaton
-  }
-
-  if (CXXRD->hasDefinition())
-    CXXRD = CXXRD->getDefinition();
+  // Enumerating the members needs the class complete: a specialization has to
+  // be instantiated, and under on-demand record parsing an ordinary class body
+  // has to be parsed. Listing members is that need, in a form Sema never sees.
+  auto* CXXRD = GetCXXRecordDefinition(D);
+  if (!CXXRD)
+    return;
   getSema().ForceDeclarationOfImplicitMembers(CXXRD);
   for (Decl* DI : CXXRD->decls()) {
     if (auto* MD = dyn_cast<DeclType>(DI))
@@ -1831,7 +1860,7 @@ bool HasDefaultConstructor(ConstDeclRef DRef) {
   INTEROP_TRACE(DRef);
   const auto* D = unwrap<clang::Decl>(DRef);
 
-  if (const auto* CXXRD = llvm::dyn_cast_or_null<CXXRecordDecl>(D))
+  if (const auto* CXXRD = GetCXXRecordDefinition(D))
     return INTEROP_RETURN(CXXRD->hasDefaultConstructor());
 
   return INTEROP_RETURN(false);
@@ -1856,7 +1885,7 @@ FuncRef GetDestructor(ConstDeclRef DRef) {
   // ForceDeclarationOfImplicitMembers is a lazy-init operation.
   auto* D = const_cast<Decl*>(unwrap<clang::Decl>(DRef));
 
-  if (auto* CXXRD = llvm::dyn_cast_or_null<CXXRecordDecl>(D)) {
+  if (auto* CXXRD = GetCXXRecordDefinition(D)) {
     getSema().ForceDeclarationOfImplicitMembers(CXXRD);
     return INTEROP_RETURN(CXXRD->getDestructor());
   }
@@ -2892,10 +2921,10 @@ void LookupConstructors(const std::string& name, ConstDeclRef parent,
   // ForceDeclarationOfImplicitMembers / LookupConstructors are lazy-init ops.
   auto* D = const_cast<Decl*>(unwrap<Decl>(parent));
 
-  if (auto* CXXRD = llvm::dyn_cast_or_null<CXXRecordDecl>(D)) {
+  compat::SynthesizingCodeRAII RAII(&getInterp());
+  if (auto* CXXRD = GetCXXRecordDefinition(D)) {
     // Both calls below declare implicit members lazily and can deserialize
     // decls from an AST file, which must happen within a transaction.
-    compat::SynthesizingCodeRAII RAII(&getInterp());
     getSema().ForceDeclarationOfImplicitMembers(CXXRD);
     DeclContextLookupResult Result = getSema().LookupConstructors(CXXRD);
     // Obtaining all constructors when we intend to lookup a method under a
@@ -3281,9 +3310,7 @@ static int virtualMethodSlot(ConstFuncRef method) {
 // class (the count applyVTableOverlay copies): destructor slots plus every
 // virtual. -1 if DRef is not a polymorphic class.
 static int vtableMethodSlotCount(ConstDeclRef DRef) {
-  const auto* RD = llvm::dyn_cast_or_null<CXXRecordDecl>(unwrap<Decl>(DRef));
-  if (RD)
-    RD = RD->getDefinition();
+  const auto* RD = GetCXXRecordDefinition(unwrap<Decl>(DRef));
   if (!RD || !RD->isPolymorphic())
     return -1;
 
@@ -3313,10 +3340,7 @@ static bool hasComplexVTableLayout(const CXXRecordDecl* RD) {
     return true;
   unsigned polymorphic_direct_bases = 0;
   for (const auto& B : RD->bases()) {
-    const auto* BD = B.getType()->getAsCXXRecordDecl();
-    if (!BD)
-      continue;
-    BD = BD->getDefinition();
+    const auto* BD = GetCXXRecordDefinition(B.getType()->getAsCXXRecordDecl());
     if (BD && BD->isPolymorphic() && ++polymorphic_direct_bases > 1)
       return true;
   }
@@ -3533,9 +3557,7 @@ MakeVTableOverlay(void* inst, ConstDeclRef base, const ConstFuncRef* methods,
   // asserts when a virtual-inheritance class has no VFTable at that offset.
   if (!inst)
     return INTEROP_RETURN(nullptr);
-  const auto* RD = llvm::dyn_cast_or_null<CXXRecordDecl>(unwrap<Decl>(base));
-  if (RD)
-    RD = RD->getDefinition();
+  const auto* RD = GetCXXRecordDefinition(unwrap<Decl>(base));
   if (!RD || !RD->isPolymorphic() || hasComplexVTableLayout(RD))
     return INTEROP_RETURN(nullptr);
 
@@ -3583,10 +3605,9 @@ void GetDatamembers(DeclRef DRef, std::vector<DeclRef>& datamembers) {
   INTEROP_TRACE(DRef, INTEROP_OUT(datamembers));
   auto* D = unwrap<Decl>(DRef);
 
-  if (auto* CXXRD = llvm::dyn_cast_or_null<CXXRecordDecl>(D)) {
+  compat::SynthesizingCodeRAII RAII(&getInterp());
+  if (auto* CXXRD = GetCXXRecordDefinition(D)) {
     getSema().ForceDeclarationOfImplicitMembers(CXXRD);
-    if (CXXRD->hasDefinition())
-      CXXRD = CXXRD->getDefinition();
 
     llvm::SmallVector<RecordDecl::decl_iterator, 2> stack_begin;
     llvm::SmallVector<RecordDecl::decl_iterator, 2> stack_end;
@@ -3673,7 +3694,7 @@ bool IsLambdaClass(ConstTypeRef TyRef) {
   INTEROP_TRACE(TyRef);
   QualType QT = QualType::getFromOpaquePtr(TyRef.data);
   compat::SynthesizingCodeRAII RAII(&getInterp());
-  if (auto* CXXRD = QT->getAsCXXRecordDecl()) {
+  if (auto* CXXRD = GetCXXRecordDefinition(QT->getAsCXXRecordDecl())) {
     return INTEROP_RETURN(CXXRD->isLambda());
   }
   return INTEROP_RETURN(false);
@@ -4417,7 +4438,11 @@ void collect_type_info(const FunctionDecl* FD, QualType& QT,
       get_type_as_string(QT, type_name, C, Policy);
       return;
     }
-    if (auto* CXXRD = QT->getAsCXXRecordDecl()) {
+    // isLambda() reads the definition, and a class body on-demand parsing has
+    // not reached yet has none -- nor has an uninstantiated specialization.
+    // Returning a wrapper's type is the need for a complete type here, and it
+    // is not one Sema sees.
+    if (auto* CXXRD = GetCXXRecordDefinition(QT->getAsCXXRecordDecl())) {
       if (CXXRD->isLambda()) {
         std::string fn_name;
         llvm::raw_string_ostream stream(fn_name);
@@ -6826,7 +6851,7 @@ void GetOperator(ConstDeclRef DRef, Operator op,
   INTEROP_TRACE(DRef, op, INTEROP_OUT(operators), kind);
   const auto* D = unwrap<Decl>(DRef);
   compat::SynthesizingCodeRAII RAII(&getInterp());
-  if (const auto* CXXRD = llvm::dyn_cast_or_null<CXXRecordDecl>(D)) {
+  if (const auto* CXXRD = GetCXXRecordDefinition(D)) {
     auto fn = [&operators, kind, op](const RecordDecl* RD) {
       ASTContext& C = RD->getASTContext();
       DeclContextLookupResult Result =
