@@ -5961,6 +5961,19 @@ static bool exec(const char* cmd, std::vector<std::string>& outputs) {
   return true;
 }
 
+/// Whether to hand clang the on-demand parsing flags. On by default; the
+/// CPPINTEROP_ONDEMAND_PARSING environment variable overrides it, so the same
+/// build can be measured both ways.
+static bool OnDemandParsingEnabled() {
+  std::optional<std::string> Env =
+      llvm::sys::Process::GetEnv("CPPINTEROP_ONDEMAND_PARSING");
+  if (!Env)
+    return true;
+  llvm::StringRef V = llvm::StringRef(*Env).trim();
+  return !(V.equals_insensitive("0") || V.equals_insensitive("off") ||
+           V.equals_insensitive("no") || V.equals_insensitive("false"));
+}
+
 InterpRef CreateInterpreter(const std::vector<const char*>& Args /*={}*/,
                             const std::vector<const char*>& GpuArgs /*={}*/) {
   INTEROP_TRACE(Args, GpuArgs);
@@ -6014,7 +6027,11 @@ InterpRef CreateInterpreter(const std::vector<const char*>& Args /*={}*/,
   // headers it parses, so most of that work never has to happen. These come
   // before the embedder's arguments, so -fno-parse-{functions,records}-ondemand
   // turns the feature back off.
-  if (compat::kSupportsOnDemandParsing) {
+  //
+  // CPPINTEROP_ONDEMAND_PARSING overrides the default for a whole process,
+  // which is what a benchmark comparing the two modes needs: one build, two
+  // runs. "0", "off", "no" and "false" turn it off; anything else turns it on.
+  if (compat::kSupportsOnDemandParsing && OnDemandParsingEnabled()) {
     ArgvStorage.push_back("-fparse-functions-ondemand");
     ArgvStorage.push_back("-fparse-records-ondemand");
   }
