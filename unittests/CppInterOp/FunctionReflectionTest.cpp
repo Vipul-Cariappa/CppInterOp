@@ -6476,6 +6476,52 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_MoveOnlyByValueArgs) {
   EXPECT_FALSE(testing::internal::GetCapturedStderr().empty());
 }
 
+// A constructor whose only parameter is a move-only type with a default
+// argument: the wrapper gets a zero-argument branch, which must compile and
+// construct the object from the default argument. GH's deleted copy
+// constructor is trivial (unlike MoveOnly's above), so triviality alone would
+// misclassify it as copyable.
+TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_MoveOnlyDefaultArgCtor) {
+#ifdef __EMSCRIPTEN__
+  GTEST_SKIP() << "Test fails for Emscripten builds";
+#endif
+  if (TypeParam::isOutOfProcess)
+    GTEST_SKIP() << "Test fails for OOP JIT builds";
+
+  std::vector<Decl*> Decls;
+  std::vector<Decl*> SubDecls;
+  std::string code = R"(
+    struct GH {
+      int fMember;
+      GH(int m = 1) : fMember(m) {}
+      GH(const GH&) = delete;
+      GH(GH&&) = default;
+    };
+    struct GH_Default {
+      int fMember;
+      GH_Default(GH p = GH()) : fMember(p.fMember) {}
+    };
+  )";
+
+  GetAllTopLevelDecls(code, Decls, /*filter_implicitGenerated=*/false,
+                      /*interpreter_args=*/{"-include", "new"});
+  ASSERT_EQ(Decls.size(), 2);
+
+  GetAllSubDecls(Decls[1], SubDecls);
+  ASSERT_EQ(SubDecls.size(), 3);
+  ASSERT_TRUE(Cpp::IsConstructor(SubDecls[2]));
+
+  auto JC = Cpp::MakeFunctionCallable(SubDecls[2]);
+  ASSERT_EQ(JC.getKind(), Cpp::JitCall::kConstructorCall);
+
+  // No arguments: the default argument GH() is used.
+  void* result = nullptr;
+  JC.InvokeConstructor(&result);
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(*static_cast<int*>(result), 1);
+  Cpp::Destruct(result, Decls[1]);
+}
+
 // A weak (linkonce_odr) thread_local with a non-zero initializer, materialized
 // in two MaterializationUnits, drives llvm::orc::IRMaterializationUnit::discard
 // over the duplicate. On the buggy LLVM path that dereferences end(): the
