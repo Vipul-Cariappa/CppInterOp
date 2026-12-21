@@ -117,8 +117,8 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, Consumer_CapturesParseError) {
   ASSERT_EQ(Cpp::GetPendingDiagnosticCount(), 0U);
 
   // Trigger a parse error. silent=false lets the diagnostic reach the
-  // consumer; silent=true swaps the engine's client for a discarding one,
-  // so the consumer chain never sees it.
+  // consumer; silent=true keeps it away from the chain (a discarding
+  // client on LLVM 23+, SuppressAllDiagnostics before that).
   EXPECT_NE(0, Cpp::Declare("int err = ;", /*silent=*/false));
 
   ASSERT_GT(Cpp::GetPendingDiagnosticCount(), 0U);
@@ -145,10 +145,10 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, Consumer_OkDeclareLeavesBufferEmpty) {
   Cpp::ClearPendingDiagnostics();
 }
 
-// silent=true unplugs the whole consumer chain for the duration of the
-// declare, so nothing reaches the capturing consumer. Pin this contract:
-// a failed declare under silent=true reports failure via the return code
-// but the consumer captures nothing.
+// silent=true keeps diagnostics away from the consumer chain for the
+// duration of the declare, whichever mechanism the LLVM major uses. Pin
+// this contract: a failed declare under silent=true reports failure via
+// the return code but the consumer captures nothing.
 TYPED_TEST(CPPINTEROP_TEST_MODE, Consumer_SilentSuppressesCapture) {
   TestFixture::CreateInterpreter();
   Cpp::ClearPendingDiagnostics();

@@ -48,7 +48,7 @@ jobs:
         # patches. The setup step pairs it with clang-runtime.
         include:
           # Ubuntu Arm
-          - { name: ubu24-arm-gcc12-llvm23, os: ubuntu-24.04-arm, compiler: gcc-12, clang-runtime: '23' }
+          - { name: ubu24-arm-gcc12-llvm23-vg, os: ubuntu-24.04-arm, compiler: gcc-12, clang-runtime: '23', Valgrind: On }
           # Ubuntu X86
           - { name: ubu24-x86-gcc12-llvm23, os: ubuntu-24.04, compiler: gcc-12, clang-runtime: '23' }
           - { name: ubu24-x86-gcc12-llvm22, os: ubuntu-24.04, compiler: gcc-12, clang-runtime: '22' }
