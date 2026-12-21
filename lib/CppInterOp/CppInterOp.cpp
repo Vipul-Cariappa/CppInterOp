@@ -6149,11 +6149,11 @@ static int Declare(compat::Interpreter& I, const char* code, bool silent) {
   return Trap.hasErrorOccurred() ? 1 : result;
 }
 
-int Declare(const char* code, bool silent) {
-  INTEROP_TRACE(code, silent);
+int Declare(const char* code, bool silent, InterpRef I) {
+  INTEROP_TRACE(code, silent, I);
   if (!code)
     return INTEROP_RETURN(1);
-  return INTEROP_RETURN(Declare(getInterp(), code, silent));
+  return INTEROP_RETURN(Declare(getInterp(I), code, silent));
 }
 
 int Process(const char* code) {
