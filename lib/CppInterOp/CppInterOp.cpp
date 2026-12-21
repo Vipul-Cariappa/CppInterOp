@@ -6008,7 +6008,11 @@ static int Declare(compat::Interpreter& I, const char* code, bool silent) {
     std::optional<clangSilent> deviceDiagSuppr;
     if (clang::CompilerInstance* DeviceCI = I.getDeviceCompilerInstance())
       deviceDiagSuppr.emplace(DeviceCI->getDiagnostics());
+#ifdef CPPINTEROP_USE_CLING
     auto result = I.declare(code);
+#else
+    auto result = I.declare(code, /*PTU=*/nullptr, /*silent=*/true);
+#endif
     if (Trap.hasErrorOccurred())
       return 1;
     return result;

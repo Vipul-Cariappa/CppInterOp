@@ -555,8 +555,10 @@ public:
   }
 
   CompilationResult declare(const std::string& input,
-                            clang::PartialTranslationUnit** PTU = nullptr) {
-    return process(input, /*Value=*/nullptr, PTU);
+                            clang::PartialTranslationUnit** PTU = nullptr,
+                            bool silent = false) {
+    return process(input, /*Value=*/nullptr, PTU,
+                   /*disableValuePrinting=*/false, silent);
   }
 
   ///\brief Maybe transform the input line to implement cint command line
@@ -564,11 +566,17 @@ public:
   ///
   CompilationResult process(const std::string& input, clang::Value* V = 0,
                             clang::PartialTranslationUnit** PTU = nullptr,
-                            bool disableValuePrinting = false) {
+                            bool disableValuePrinting = false,
+                            bool silent = false) {
     auto PTUOrErr = Parse(input);
     if (!PTUOrErr) {
-      llvm::logAllUnhandledErrors(PTUOrErr.takeError(), llvm::errs(),
-                                  "Failed to parse via ::process:");
+      // A silent caller probes with input that may not parse; it learns the
+      // outcome from the result, and the diagnostics are already muted.
+      if (silent)
+        llvm::consumeError(PTUOrErr.takeError());
+      else
+        llvm::logAllUnhandledErrors(PTUOrErr.takeError(), llvm::errs(),
+                                    "Failed to parse via ::process:");
       return Interpreter::kFailure;
     }
 
