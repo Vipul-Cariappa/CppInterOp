@@ -2343,11 +2343,6 @@ struct AllocationTraverser : RecursiveASTVisitor<AllocationTraverser> {
           break; // OO_Delete/OO_Array_Delete
         }
       }
-      // Keyed by the canonical declaration: a call resolves to whichever
-      // redeclaration was visible where it was written, and on-demand parsing
-      // moves that point to wherever the body is first needed. Two spellings
-      // of the same function must not look like two functions, or a recursive
-      // cycle escapes the guard below and answers Unknown.
       auto it = visitedFuncs.find(FD->getCanonicalDecl());
       if (it == visitedFuncs.end()) {
         auto storedResult = IsAllocator(wrap<ConstFuncRef>(FD));
@@ -2537,7 +2532,6 @@ struct DeallocationTraverser : RecursiveASTVisitor<DeallocationTraverser> {
     }
 
     // FIXME: Recursive Case
-    // Keyed by the canonical declaration; see the allocation traverser.
     auto it = visitedFuncs.find(FD->getCanonicalDecl());
     if (it != visitedFuncs.end()) {
       // Function calls itself, or a cycle recursion

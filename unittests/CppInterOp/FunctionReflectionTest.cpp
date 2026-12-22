@@ -2382,46 +2382,62 @@ TYPED_TEST(CPPINTEROP_TEST_MODE, FunctionReflection_GetAllocType) {
   Cpp::DeleteInterpreter();
 }
 
-// The analyses cache their verdict per function and use the cache as the
-// guard against recursion. A recursive call names whichever redeclaration was
-// visible where it was written, so starting from another redeclaration of the
-// same function must not let the cycle escape the guard.
 TYPED_TEST(CPPINTEROP_TEST_MODE,
            FunctionReflection_AllocAnalysesRedeclarations) {
   std::vector<Decl*> Decls;
   std::string code = R"(
     int* alloc_rec(int n);
+    int* alloc_rec(double d);
     int* alloc_rec(int n) {
       if (n > 0)
         return alloc_rec(n - 1);
       return new int(n);
     }
+    int* alloc_rec(double d) {
+      if (d > 0)
+        return alloc_rec(d - 1);
+      return new int[1];
+    }
 
     void dealloc_rec(int* p, int n);
+    void dealloc_rec(int* p, double d);
     void dealloc_rec(int* p, int n) {
       if (n > 0)
         dealloc_rec(p, n - 1);
       delete p;
     }
+    void dealloc_rec(int* p, double d) {
+      if (d > 0)
+        dealloc_rec(p, d - 1);
+      delete[] p;
+    }
   )";
   GetAllTopLevelDecls(code, Decls, /*filter_implicitGenerated=*/true,
                       {"-std=c++17"});
-  ASSERT_EQ(Decls.size(), 4);
+  ASSERT_EQ(Decls.size(), 8);
 
-  // Decls[0] and Decls[2] are the forward declarations, Decls[1] and Decls[3]
-  // the definitions that the recursive calls refer to.
-  for (int i : {0, 1})
-    EXPECT_EQ(Cpp::GetAllocType(Cpp::ConstFuncRef{Decls[i]}),
-              Cpp::AllocType::New)
-        << "redeclaration " << i;
+  // Each overload is checked through its forward declaration and through its
+  // definition.
+  const std::pair<int, Cpp::AllocType> Alloc[] = {{0, Cpp::AllocType::New},
+                                                  {2, Cpp::AllocType::New},
+                                                  {1, Cpp::AllocType::NewArr},
+                                                  {3, Cpp::AllocType::NewArr}};
+  for (auto [i, expected] : Alloc)
+    EXPECT_EQ(Cpp::GetAllocType(Cpp::ConstFuncRef{Decls[i]}), expected)
+        << "declaration " << i;
 
-  for (int i : {2, 3}) {
+  const std::pair<int, Cpp::DeallocType> Dealloc[] = {
+      {4, Cpp::DeallocType::Delete},
+      {6, Cpp::DeallocType::Delete},
+      {5, Cpp::DeallocType::DeleteArr},
+      {7, Cpp::DeallocType::DeleteArr}};
+  for (auto [i, expected] : Dealloc) {
     std::vector<Cpp::DeallocType> result;
     EXPECT_TRUE(Cpp::GetDeallocType(Cpp::ConstFuncRef{Decls[i]}, result))
-        << "redeclaration " << i;
-    EXPECT_EQ(result, (std::vector<Cpp::DeallocType>{Cpp::DeallocType::Delete,
-                                                     Cpp::DeallocType::None}))
-        << "redeclaration " << i;
+        << "declaration " << i;
+    EXPECT_EQ(result,
+              (std::vector<Cpp::DeallocType>{expected, Cpp::DeallocType::None}))
+        << "declaration " << i;
   }
 }
 
